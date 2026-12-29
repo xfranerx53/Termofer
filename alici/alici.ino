@@ -13,10 +13,19 @@
 #include "bulut.h"
 
 #define FW_VERSION       "2.0"
+#if CONFIG_IDF_TARGET_ESP32C3   // ESP32-C3 Super Mini
+#define RELAY_PIN        5
+#define RESET_PIN        9      // karttaki BOOT tusu
+#define LED_PIN          8
+#define LED_YAN          LOW    // bu kartta mavi LED ters calisir
+#else                           // klasik ESP32
 #define RELAY_PIN        26
-#define RELAY_ACTIVE_LOW true   // optokuplorlu role modulleri genelde LOW'da calisir
-#define RESET_PIN        0      // karttaki BOOT tusu: kisa bas = yeni verici tanit, 5 sn = Wi-Fi sil, 15 sn = fabrika ayari
+#define RESET_PIN        0      // karttaki BOOT tusu
 #define LED_PIN          2
+#define LED_YAN          HIGH
+#endif
+// BOOT tusu: kisa bas = yeni verici tanit, 5 sn = Wi-Fi sil, 15 sn = fabrika ayari
+#define RELAY_ACTIVE_LOW true   // optokuplorlu role modulleri genelde LOW'da calisir
 #define ESLES_SURE_MS    120000UL
 
 struct Gelen { uint8_t mac[6]; uint8_t tip; uint8_t veri[40]; };   // Arduino on-tanimlari icin en ustte
@@ -30,6 +39,7 @@ int8_t kalib = -128;              // vericiye giden sensor ofseti (-128 = henuz 
 uint32_t sonHareketEp = 0, sonPaket = 0;
 uint16_t sonSira = 0;              // vericiden uygulanan son degisikligin numarasi
 
+void led(bool yan) { digitalWrite(LED_PIN, yan ? LED_YAN : !LED_YAN); }
 uint32_t epoch() { time_t t = time(nullptr); return t > 1700000000 ? (uint32_t)t : 0; }
 
 // ================= Verici haberlesmesi (ESP-NOW) =================
@@ -164,7 +174,7 @@ WebServer server(80);
 DNSServer dns;
 String savedSsid, savedPass, apAdi;
 unsigned long stateSince = 0, lostSince = 0, lastHttp = 0, retryAt = 0, retryStart = 0;
-bool retrying = false, ntpStarted = false;
+bool retrying = false, ntpStarted = false, dusukGuc = false;
 
 String esc(String s) {
   s.replace("&", "&amp;"); s.replace("<", "&lt;"); s.replace(">", "&gt;"); s.replace("\"", "&quot;");
@@ -249,7 +259,7 @@ void tusKontrol() {
   if (digitalRead(RESET_PIN) == LOW) {
     if (!bas) bas = millis() | 1;
     uint32_t s = millis() - bas;           // 5 sn: LED sabit yanar, 15 sn: hizli yanip soner
-    if (s > 15000) digitalWrite(LED_PIN, (millis() / 60) % 2); else if (s > 5000) digitalWrite(LED_PIN, HIGH);
+    if (s > 15000) led((millis() / 60) % 2); else if (s > 5000) led(true);
     return;
   }
   if (!bas) return;
@@ -269,12 +279,19 @@ void tusKontrol() {
 void wifiTask() {
   switch (wifiState) {
     case WST_CONNECTING:
-      digitalWrite(LED_PIN, (millis() / 250) % 2);
+      led((millis() / 250) % 2);
       if (WiFi.status() == WL_CONNECTED) onConnected();
+#if CONFIG_IDF_TARGET_ESP32C3
+      // Bazi Super Mini kartlarin anteni tam gucte baglanamaz: 10 sn'de olmadiysa dusuk gucle bir kez dene
+      else if (!dusukGuc && millis() - stateSince > 10000) {
+        dusukGuc = true; WiFi.disconnect(); WiFi.setTxPower(WIFI_POWER_8_5dBm); WiFi.begin(savedSsid.c_str(), savedPass.c_str());
+        stateSince = millis(); Serial.println("Baglanamadi, dusuk yayin gucuyle deneniyor");
+      }
+#endif
       else if (millis() - stateSince > 25000) { Serial.println("Kayitli ag bulunamadi/baglanilamadi"); startPortal(); }
       break;
     case WST_CONNECTED:
-      digitalWrite(LED_PIN, LOW);
+      led(false);
       if (WiFi.status() == WL_CONNECTED) lostSince = 0;
       else {
         if (lostSince == 0) lostSince = millis();
@@ -282,7 +299,7 @@ void wifiTask() {
       }
       break;
     case WST_PORTAL:
-      digitalWrite(LED_PIN, (millis() / 100) % 2);
+      led((millis() / 100) % 2);
       dns.processNextRequest();
       server.handleClient();
       if (WiFi.status() == WL_CONNECTED) { hafizaYaz(); ESP.restart(); }   // kayitli ag geri geldi (ornegin modem gec acildi)
@@ -301,6 +318,9 @@ void setup() {
   pinMode(RELAY_PIN, OUTPUT);
   digitalWrite(RELAY_PIN, RELAY_ACTIVE_LOW ? HIGH : LOW);
   Serial.begin(115200);
+#if CONFIG_IDF_TARGET_ESP32C3
+  Serial.setTxTimeoutMs(0);   // USB'de bilgisayar yokken yazi beklemesin
+#endif
   pinMode(RESET_PIN, INPUT_PULLUP);
   pinMode(LED_PIN, OUTPUT);
   Serial.printf("\nTERMOFER alici v%s\n", FW_VERSION);

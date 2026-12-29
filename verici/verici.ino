@@ -16,16 +16,31 @@
 #include "protokol.h"
 
 #define FW_VERSION "2.0"
-#define ESLES_PIN 0    // karttaki BOOT tusu
+#if CONFIG_IDF_TARGET_ESP32C3   // ESP32-C3 Super Mini
+#define ESLES_PIN 9
 #define DHT_PIN   4
-#define BTN_UP    32   // tus diger ucu GND'ye
+#define BTN_UP    0
+#define BTN_DOWN  1
+#define BTN_POWER 3
+#define PIR_PIN   7
+#define RF_PIN    10
+#define SDA_PIN   5
+#define SCL_PIN   6
+#else                           // klasik ESP32
+#define ESLES_PIN 0
+#define DHT_PIN   4
+#define BTN_UP    32
 #define BTN_DOWN  33
 #define BTN_POWER 25
+#define PIR_PIN   27
+#define RF_PIN    13
+#define SDA_PIN   21
+#define SCL_PIN   22
+#endif
+// ESLES: BOOT tusu. BTN: tusun diger ucu GND. PIR: HC-SR501 OUT (hareket varken HIGH). RF: 433 MHz alicinin DATA ucu (modul 3V3'ten)
 #define PIR_ENABLED 1  // 0: PIR yok / kapali
-#define PIR_PIN   27   // HC-SR501 OUT pini (VCC=5V veya 3.3V, GND=GND). Hareket varken HIGH
 #define PIR_WARMUP_MS 60000  // sensor acilista ~1 dk kararsiz: bu sure hareket sayilmaz
 #define RF_ENABLED 1   // 0: 433 MHz kumanda alicisi yok / kapali
-#define RF_PIN 13      // RF alici modulunun DATA pini
 #define RF_D_TEMP 22.0f  // D tusu: bu sicakliga ayarla ve ac
 #define TEMP_OFFSET 0.0f  // sensor kalibrasyonu: gercek termometreyle fark varsa buraya yaz (ornek -0.7)
 #define TEMP_MIN  10.0f
@@ -249,6 +264,9 @@ void draw() {
 
 void setup() {
   Serial.begin(115200);
+#if CONFIG_IDF_TARGET_ESP32C3
+  Serial.setTxTimeoutMs(0);   // USB'de bilgisayar yokken yazi beklemesin
+#endif
   Serial.printf("\nTERMOFER verici v%s\n", FW_VERSION);
   pinMode(ESLES_PIN, INPUT_PULLUP);
   agPrefs.begin("alici", false);
@@ -263,7 +281,7 @@ void setup() {
   pinMode(PIR_PIN, INPUT_PULLDOWN);   // bagli degilse kayan pin sahte hareket uretmesin
 #endif
   dht.begin();
-  Wire.begin(21, 22);
+  Wire.begin(SDA_PIN, SCL_PIN);
   oled.begin(SSD1306_SWITCHCAPVCC, 0x3C);
 
   WiFi.mode(WIFI_STA);

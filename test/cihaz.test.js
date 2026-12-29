@@ -51,6 +51,7 @@ if (require.main === module) (async () => {
   await kadar("verici ekraninda 23.5", () => /Hedef: 23.5/.test(ekran()), 4);
   V.kumanda("A"); await kadar("kumanda + : 24.0", () => D()?.targetTemp === 24, 4);
   V.kumanda("C"); await kadar("kumanda kapat", () => D()?.power === false && D().mode === "off" && A.oku("role.txt") === "KAPALI", 4);
+  await bekle(900);   // ayni tus 0.7 sn icinde tekrar sayilmaz
   V.kumanda("C"); await kadar("kumanda ac, hedef korunur", () => D()?.power === true && D().targetTemp === 24, 4);
   V.kumanda("D"); await kadar("kumanda D: 22", () => D()?.targetTemp === 22, 4);
   await yaz("PUT", `cihazlar/${uid}/komut/ayar`, { prog: "ozel", cwd: "0:2", cwe: "0:2", temps: { ev: 22, uyku: 20, disari: 16, kullanici: 21 }, calib: 0.5 }, T);

@@ -8,7 +8,7 @@ header{background:#ff5733;color:#fff;padding:18px;text-align:center;font-size:22
 main{max-width:760px;margin:auto;padding:16px;display:grid;gap:14px}.c{background:#fff;border-radius:18px;padding:18px;display:grid;gap:10px}
 .iki{display:grid;grid-template-columns:1fr 1fr;gap:10px}button{font:inherit;font-weight:700;border:0;border-radius:26px;padding:14px;color:#fff;background:#ff5733;cursor:pointer}button:disabled{opacity:.45;cursor:default}
 .g{background:#8a8f98}.m{color:#5b6673;font-size:15px}progress{width:100%;height:16px;accent-color:#ff5733}ol{padding-left:22px}
-pre{background:#17202a;color:#d6e2ee;border-radius:12px;padding:12px;height:260px;overflow:auto;font-size:13px;white-space:pre-wrap}#durum{font-weight:700;min-height:1.5em}.ok{color:#1a8f56}.hata{color:#d0343a}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid #dde1e7}td:last-child,th:last-child{width:110px;font-weight:700}pre{background:#17202a;color:#d6e2ee;border-radius:12px;padding:12px;height:260px;overflow:auto;font-size:13px;white-space:pre-wrap}#durum{font-weight:700;min-height:1.5em}.ok{color:#1a8f56}.hata{color:#d0343a}
 @media(max-width:560px){.iki{grid-template-columns:1fr}}
 </style>
 </head>
@@ -18,11 +18,14 @@ pre{background:#17202a;color:#d6e2ee;border-radius:12px;padding:12px;height:260p
   <div class="c" id="uyumsuz" hidden><b class="hata">Bu tarayıcı kabloyla yükleme yapamaz.</b><span>Bu sayfayı <b>bilgisayarda</b>, <b>Chrome</b> veya <b>Edge</b> ile aç. Telefonda çalışmaz.</span></div>
   <div class="c">
     <b>Nasıl yapılır?</b>
-    <ol><li>Arduino programı açıksa kapat.</li><li>Kartı USB kabloyla bilgisayara tak.</li><li>Aşağıdan doğru kartın düğmesine bas. Açılan pencerede kartı seç (adı genelde "CP210x" veya "USB-SERIAL CH340") ve <b>Bağlan</b> de.</li><li>"Tamamlandı" yazana kadar kabloyu çıkarma. Sonra diğer kart için aynısını yap.</li></ol>
+    <ol><li>Arduino programı açıksa kapat.</li><li>Kartı USB kabloyla bilgisayara tak.</li><li>Aşağıdan doğru kartın düğmesine bas. Açılan pencerede kartı seç (ESP32-C3'te "USB JTAG/serial debug unit", klasik ESP32'de "CP210x" veya "USB-SERIAL CH340") ve <b>Bağlan</b> de.</li><li>"Tamamlandı" yazana kadar kabloyu çıkarma. Sonra diğer kart için aynısını yap.</li></ol>
     <div class="iki"><button data-y="alici">Alıcıyı yükle (kombi yanı)</button><button data-y="verici">Vericiyi yükle (ekranlı oda ünitesi)</button></div>
     <progress id="cubuk" max="100" value="0" hidden></progress><div id="durum" role="status"></div>
-    <span class="m">Wi-Fi bilgisi ve kumanda kodları silinmez. Bağlanamazsa karttaki BOOT tuşunu basılı tutup tekrar dene, "Yükleniyor" yazınca bırak.</span>
+    <span class="m">Wi-Fi bilgisi ve kumanda kodları silinmez. Bağlanamazsa karttaki BOOT tuşunu basılı tutup tekrar dene, "yükleniyor" yazınca bırak. ESP32-C3'te: kabloyu çıkar, BOOT basılıyken tak, sonra bırak ve tekrar dene.</span>
   </div>
+  <div class="c"><b>ESP32-C3 Super Mini bağlantıları</b>
+    <table><tr><th>Alıcı</th><th>Kart ucu</th></tr><tr><td>Röle IN</td><td>5</td></tr><tr><td>Röle VCC / GND</td><td>5V / G</td></tr></table>
+    <table><tr><th>Verici</th><th>Kart ucu</th></tr><tr><td>DHT22 DATA (VCC 3.3)</td><td>4</td></tr><tr><td>Ekran SDA (VCC 3.3)</td><td>5</td></tr><tr><td>Ekran SCL</td><td>6</td></tr><tr><td>433 MHz alıcı DATA (VCC 3.3)</td><td>10</td></tr><tr><td>Hareket sensörü OUT (isteğe bağlı)</td><td>7</td></tr><tr><td>Tuşlar + / − / aç-kapa (isteğe bağlı)</td><td>0 / 1 / 3</td></tr></table></div>
   <div class="c"><b>Cihaz günlüğü</b><span class="m">Yüklemeden sonra kendiliğinden açılır. Sorun olursa Kopyala'ya bas ve destek için gönder.</span>
     <pre id="gunluk" aria-label="Cihaz günlüğü"></pre>
     <div class="iki"><button id="izle" class="g">Günlüğü aç</button><button id="kopya" class="g">Kopyala</button></div></div>
@@ -30,7 +33,8 @@ pre{background:#17202a;color:#d6e2ee;border-radius:12px;padding:12px;height:260p
 </main>
 <script type="module">
 const $ = id => document.getElementById(id), dugme = document.querySelectorAll("button[data-y]"), AD = { alici: "Alıcı", verici: "Verici" };
-const PARCA = y => [["onyukleyici", 0x1000], ["bolumler", 0x8000], ["boot_app0", 0xe000], [y, 0x10000]];
+const KART = { "ESP32": ["", 0x1000], "ESP32-C3": ["-c3", 0x0] };          // dosya eki, önyükleyici adresi
+const PARCA = (y, [ek, bas]) => [["onyukleyici" + ek, bas], ["bolumler" + ek, 0x8000], ["boot_app0", 0xe000], [y + ek, 0x10000]];
 const yaz = (t, k = "") => { $("durum").textContent = t; $("durum").className = k; };
 const ekle = t => { const g = $("gunluk"), alt = g.scrollTop + g.clientHeight > g.scrollHeight - 30; g.textContent = (g.textContent + t).slice(-60000); if (alt) g.scrollTop = g.scrollHeight; };
 let port = null, okuyucu = null, dinliyor = null;
@@ -56,15 +60,17 @@ dugme.forEach(b => b.onclick = async () => {
     port = await navigator.serial.requestPort();
     dugme.forEach(x => x.disabled = true); $("izle").disabled = true; $("cubuk").hidden = false; $("cubuk").value = 0; $("gunluk").textContent = ""; yaz("Hazırlanıyor…");
     const { ESPLoader, Transport } = await import("./esptool.js");
-    const fileArray = await Promise.all(PARCA(y).map(async ([ad, address]) => { const r = await fetch(`yazilim/${ad}.bin`, { cache: "no-cache" }); if (!r.ok) throw new Error("Yazılım dosyası indirilemedi: " + ad); return { data: new Uint8Array(await r.arrayBuffer()), address }; }));
-    const toplam = fileArray.reduce((t, f) => t + f.data.length, 0), once = i => fileArray.slice(0, i).reduce((t, f) => t + f.data.length, 0);
     yaz("Karta bağlanılıyor…"); tasima = new Transport(port, false);
     const yuk = new ESPLoader({ transport: tasima, baudrate: 115200, romBaudrate: 115200, terminal: { clean() {}, writeLine: t => ekle(t + "\n"), write: t => ekle(t) } });
-    const cip = await yuk.main(); if (yuk.chip.CHIP_NAME !== "ESP32") throw new Error("Bu kart uygun değil: " + cip + ". Klasik ESP32 olmalı.");
+    const cip = await yuk.main(); if (!KART[yuk.chip.CHIP_NAME]) throw new Error("Bu kart uygun değil: " + cip + ". ESP32 veya ESP32-C3 olmalı.");
+    yaz("Yazılım indiriliyor…");
+    const fileArray = await Promise.all(PARCA(y, KART[yuk.chip.CHIP_NAME]).map(async ([ad, address]) => { const r = await fetch(`yazilim/${ad}.bin`, { cache: "no-cache" }); if (!r.ok) throw new Error("Yazılım dosyası indirilemedi: " + ad); return { data: new Uint8Array(await r.arrayBuffer()), address }; }));
+    const toplam = fileArray.reduce((t, f) => t + f.data.length, 0), once = i => fileArray.slice(0, i).reduce((t, f) => t + f.data.length, 0);
     yaz(AD[y] + " yükleniyor…");
     await yuk.writeFlash({ fileArray, flashMode: "keep", flashFreq: "keep", flashSize: "keep", eraseAll: false, compress: true, reportProgress: (i, w, t) => { const p = Math.min(100, (once(i) + w) / toplam * 100); $("cubuk").value = p; yaz(`${AD[y]} yükleniyor… %${p.toFixed(0)}`); } });
     await yuk.after("hard_reset"); await tasima.disconnect(); tasima = null;
-    $("cubuk").value = 100; yaz(AD[y] + " yazılımı tamamlandı ✓", "ok"); ekle("\n----- Cihaz günlüğü -----\n"); await dinle();
+    $("cubuk").value = 100; yaz(AD[y] + " yazılımı tamamlandı ✓", "ok"); ekle("\n----- Cihaz günlüğü -----\n");
+    try { await new Promise(r => setTimeout(r, 1200)); await dinle(); } catch { ekle("Günlük kendiliğinden açılamadı. Kartı çıkarıp tak, sonra Günlüğü aç düğmesine bas.\n"); }
   } catch (e) { console.error(e); yaz(acikla(e), "hata"); try { await tasima?.disconnect(); } catch {} }
   dugme.forEach(x => x.disabled = false); $("izle").disabled = false;
 });

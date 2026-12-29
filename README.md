@@ -7,6 +7,12 @@ Akıllı termostat: oda içi **verici** (ESP32 + ekran), kombi yanı **alıcı**
 - **Verici:** ESP32, DHT22 (GPIO4), OLED SSD1306 (SDA21/SCL22), 433 MHz alıcı DATA (GPIO13, 3V3). İsteğe bağlı: tuşlar +/−/aç-kapa (GPIO32/33/25, diğer uç GND), PIR OUT (GPIO27).
 - **Alıcı:** ESP32, röle (GPIO26, LOW'da çalışır), VIN 5V, kombi rölenin COM/NO uçlarında.
 
+### ESP32-C3 Super Mini
+Aynı yazılım bu kartta da çalışır; yükleme sayfası kartı kendisi tanır.
+- **Verici:** DHT22 GPIO4, ekran SDA5/SCL6, 433 MHz DATA GPIO10, PIR GPIO7, tuşlar GPIO0/1/3.
+- **Alıcı:** röle GPIO5. BOOT tuşu GPIO9, LED GPIO8.
+- Elle derlerken: kart "ESP32C3 Dev Module", USB CDC On Boot **Enabled**, bölüm şeması Minimal SPIFFS.
+
 ## Kurulum (son kullanıcı)
 1. `kurulum/` sayfasından iki karta yazılım yüklenir (Chrome/Edge, USB kablo). Arduino gerekmez, gizli anahtar gerekmez.
 2. İki kart açılınca birbirini kendisi bulur ve hatırlar.
