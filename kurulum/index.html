@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Termofer Yazılım Yükleme</title><link rel="icon" href="../favicon.png">
+<style>
+*{box-sizing:border-box;margin:0}[hidden]{display:none!important}body{font-family:system-ui,"Segoe UI",sans-serif;background:#e5e7ec;color:#17202a;line-height:1.5}
+header{background:#ff5733;color:#fff;padding:18px;text-align:center;font-size:22px;font-weight:800}
+main{max-width:760px;margin:auto;padding:16px;display:grid;gap:14px}.c{background:#fff;border-radius:18px;padding:18px;display:grid;gap:10px}
+.iki{display:grid;grid-template-columns:1fr 1fr;gap:10px}button{font:inherit;font-weight:700;border:0;border-radius:26px;padding:14px;color:#fff;background:#ff5733;cursor:pointer}button:disabled{opacity:.45;cursor:default}
+.g{background:#8a8f98}.m{color:#5b6673;font-size:15px}progress{width:100%;height:16px;accent-color:#ff5733}ol{padding-left:22px}
+pre{background:#17202a;color:#d6e2ee;border-radius:12px;padding:12px;height:260px;overflow:auto;font-size:13px;white-space:pre-wrap}#durum{font-weight:700;min-height:1.5em}.ok{color:#1a8f56}.hata{color:#d0343a}
+@media(max-width:560px){.iki{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>Termofer Yazılım Yükleme</header>
+<main>
+  <div class="c" id="uyumsuz" hidden><b class="hata">Bu tarayıcı kabloyla yükleme yapamaz.</b><span>Bu sayfayı <b>bilgisayarda</b>, <b>Chrome</b> veya <b>Edge</b> ile aç. Telefonda çalışmaz.</span></div>
+  <div class="c">
+    <b>Nasıl yapılır?</b>
+    <ol><li>Arduino programı açıksa kapat.</li><li>Kartı USB kabloyla bilgisayara tak.</li><li>Aşağıdan doğru kartın düğmesine bas. Açılan pencerede kartı seç (adı genelde "CP210x" veya "USB-SERIAL CH340") ve <b>Bağlan</b> de.</li><li>"Tamamlandı" yazana kadar kabloyu çıkarma. Sonra diğer kart için aynısını yap.</li></ol>
+    <div class="iki"><button data-y="alici">Alıcıyı yükle (kombi yanı)</button><button data-y="verici">Vericiyi yükle (ekranlı oda ünitesi)</button></div>
+    <progress id="cubuk" max="100" value="0" hidden></progress><div id="durum" role="status"></div>
+    <span class="m">Wi-Fi bilgisi ve kumanda kodları silinmez. Bağlanamazsa karttaki BOOT tuşunu basılı tutup tekrar dene, "Yükleniyor" yazınca bırak.</span>
+  </div>
+  <div class="c"><b>Cihaz günlüğü</b><span class="m">Yüklemeden sonra kendiliğinden açılır. Sorun olursa Kopyala'ya bas ve destek için gönder.</span>
+    <pre id="gunluk" aria-label="Cihaz günlüğü"></pre>
+    <div class="iki"><button id="izle" class="g">Günlüğü aç</button><button id="kopya" class="g">Kopyala</button></div></div>
+  <span class="m" style="text-align:center">Yazılım sürümü 2.0</span>
+</main>
+<script type="module">
+const $ = id => document.getElementById(id), dugme = document.querySelectorAll("button[data-y]"), AD = { alici: "Alıcı", verici: "Verici" };
+const PARCA = y => [["onyukleyici", 0x1000], ["bolumler", 0x8000], ["boot_app0", 0xe000], [y, 0x10000]];
+const yaz = (t, k = "") => { $("durum").textContent = t; $("durum").className = k; };
+const ekle = t => { const g = $("gunluk"), alt = g.scrollTop + g.clientHeight > g.scrollHeight - 30; g.textContent = (g.textContent + t).slice(-60000); if (alt) g.scrollTop = g.scrollHeight; };
+let port = null, okuyucu = null, dinliyor = null;
+if (!("serial" in navigator)) { $("uyumsuz").hidden = false; dugme.forEach(b => b.disabled = true); $("izle").disabled = true; }
+
+async function dinleBitir() { try { await okuyucu?.cancel(); } catch {} await dinliyor; }
+async function dinle() {
+  await port.open({ baudRate: 115200, bufferSize: 65536 });
+  try { await port.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch {}
+  $("izle").textContent = "Günlüğü kapat";
+  dinliyor = (async () => {
+    const cozucu = new TextDecoder(); okuyucu = port.readable.getReader();
+    try { for (;;) { const { value, done } = await okuyucu.read(); if (done) break; ekle(cozucu.decode(value, { stream: true })); } } catch (e) { ekle("\n[Bağlantı kesildi]\n"); }
+    try { okuyucu.releaseLock(); } catch {} okuyucu = null; try { await port.close(); } catch {} $("izle").textContent = "Günlüğü aç";
+  })();
+}
+const acikla = e => /No port selected|NotFound/i.test(e.name + e.message) ? "Kart seçilmedi." : /open serial port|NetworkError|already open/i.test(e.name + e.message) ? "Karta bağlanılamadı. Arduino programını ve seri ekranı kapat, kabloyu çıkarıp tak, tekrar dene." : /connect|timeout|sync/i.test(e.message) ? "Kart yanıt vermedi. BOOT tuşunu basılı tutup tekrar dene." : "Hata: " + e.message;
+
+dugme.forEach(b => b.onclick = async () => {
+  const y = b.dataset.y; let tasima;
+  try {
+    if (okuyucu) await dinleBitir();
+    port = await navigator.serial.requestPort();
+    dugme.forEach(x => x.disabled = true); $("izle").disabled = true; $("cubuk").hidden = false; $("cubuk").value = 0; $("gunluk").textContent = ""; yaz("Hazırlanıyor…");
+    const { ESPLoader, Transport } = await import("./esptool.js");
+    const fileArray = await Promise.all(PARCA(y).map(async ([ad, address]) => { const r = await fetch(`yazilim/${ad}.bin`, { cache: "no-cache" }); if (!r.ok) throw new Error("Yazılım dosyası indirilemedi: " + ad); return { data: new Uint8Array(await r.arrayBuffer()), address }; }));
+    const toplam = fileArray.reduce((t, f) => t + f.data.length, 0), once = i => fileArray.slice(0, i).reduce((t, f) => t + f.data.length, 0);
+    yaz("Karta bağlanılıyor…"); tasima = new Transport(port, false);
+    const yuk = new ESPLoader({ transport: tasima, baudrate: 115200, romBaudrate: 115200, terminal: { clean() {}, writeLine: t => ekle(t + "\n"), write: t => ekle(t) } });
+    const cip = await yuk.main(); if (yuk.chip.CHIP_NAME !== "ESP32") throw new Error("Bu kart uygun değil: " + cip + ". Klasik ESP32 olmalı.");
+    yaz(AD[y] + " yükleniyor…");
+    await yuk.writeFlash({ fileArray, flashMode: "keep", flashFreq: "keep", flashSize: "keep", eraseAll: false, compress: true, reportProgress: (i, w, t) => { const p = Math.min(100, (once(i) + w) / toplam * 100); $("cubuk").value = p; yaz(`${AD[y]} yükleniyor… %${p.toFixed(0)}`); } });
+    await yuk.after("hard_reset"); await tasima.disconnect(); tasima = null;
+    $("cubuk").value = 100; yaz(AD[y] + " yazılımı tamamlandı ✓", "ok"); ekle("\n----- Cihaz günlüğü -----\n"); await dinle();
+  } catch (e) { console.error(e); yaz(acikla(e), "hata"); try { await tasima?.disconnect(); } catch {} }
+  dugme.forEach(x => x.disabled = false); $("izle").disabled = false;
+});
+$("izle").onclick = async () => { try { if (okuyucu) return await dinleBitir(); port = await navigator.serial.requestPort(); await dinle(); } catch (e) { yaz(acikla(e), "hata"); } };
+$("kopya").onclick = async () => { await navigator.clipboard.writeText($("gunluk").textContent); $("kopya").textContent = "Kopyalandı ✓"; setTimeout(() => $("kopya").textContent = "Kopyala", 2000); };
+</script>
+</body>
+</html>

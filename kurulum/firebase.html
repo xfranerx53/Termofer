@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Termofer Firebase Ayarı</title><link rel="icon" href="../favicon.png">
+<style>*{box-sizing:border-box;margin:0}body{font-family:system-ui,"Segoe UI",sans-serif;background:#e5e7ec;color:#17202a;line-height:1.55}header{background:#ff5733;color:#fff;padding:18px;text-align:center;font-size:22px;font-weight:800}main{max-width:720px;margin:auto;padding:16px;display:grid;gap:14px}.c{background:#fff;border-radius:18px;padding:18px;display:grid;gap:12px}ol{padding-left:22px}button,a.b{font:inherit;font-weight:700;border:0;border-radius:26px;padding:14px;color:#fff;background:#ff5733;cursor:pointer;text-align:center;text-decoration:none}a.b{background:#2f80ed}</style>
+</head>
+<body>
+<header>Termofer Firebase Ayarı</header>
+<main>
+  <div class="c"><b>1. Güvenlik kurallarını yayınla</b>
+    <button id="k">Kuralları kopyala</button>
+    <a class="b" target="_blank" rel="noopener" href="https://console.firebase.google.com/project/cosa-app-fd44a/database/cosa-app-fd44a-default-rtdb/rules">Kurallar sayfasını aç</a>
+    <ol><li>Kutudaki eski yazının içine tıkla, <b>Ctrl+A</b> ile hepsini seç.</li><li><b>Ctrl+V</b> ile yenisini yapıştır.</li><li>Üstteki <b>Yayınla</b> (Publish) düğmesine bas.</li></ol></div>
+  <div class="c"><b>2. E-posta ile girişi aç</b>
+    <a class="b" target="_blank" rel="noopener" href="https://console.firebase.google.com/project/cosa-app-fd44a/authentication/providers">Giriş yöntemleri sayfasını aç</a>
+    <ol><li>"Başlayın" (Get started) düğmesi çıkarsa bas.</li><li>Listeden <b>E-posta/Şifre</b> (Email/Password) satırını seç.</li><li>İlk anahtarı aç, ikincisi (e-posta bağlantısı) kapalı kalsın, <b>Kaydet</b> (Save) de.</li></ol></div>
+</main>
+<script>
+const k = document.getElementById("k"); let metin = "";
+fetch("../firebase-rules.json", { cache: "no-cache" }).then(r => r.text()).then(t => metin = t);
+k.onclick = async () => { if (!metin) return; await navigator.clipboard.writeText(metin); k.textContent = "Kopyalandı ✓"; setTimeout(() => k.textContent = "Kuralları kopyala", 3000); };
+</script>
+</body>
+</html>

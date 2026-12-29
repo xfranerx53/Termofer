@@ -1,6 +1,109 @@
 {
   "rules": {
-    ".read": "auth != null",
-    ".write": "auth != null"
+    ".read": false,
+    ".write": false,
+
+    "cihazlar": {
+      "$dev": {
+        ".read": "auth != null && (auth.uid === $dev || root.child('uyeler').child($dev).child(auth.uid).exists())",
+        ".write": "auth != null && !newData.exists() && (auth.uid === $dev || root.child('uyeler').child($dev).child(auth.uid).child('rol').val() === 'sahip')",
+        "durum": {
+          ".write": "auth != null && auth.uid === $dev",
+          "fw": { ".validate": "newData.isString() && newData.val().length <= 20" },
+          "mode": { ".validate": "newData.isString() && newData.val().matches(/^(manual|program|off)$/)" },
+          "health": {
+            "$h": { ".validate": "newData.isNumber() || newData.isBoolean()" }
+          },
+          "$d": { ".validate": "newData.isNumber() || newData.isBoolean()" }
+        },
+        "gecmis": {
+          "$k": {
+            ".write": "auth != null && auth.uid === $dev",
+            ".validate": "$k.matches(/^[0-9]{8}$/)",
+            "$v": { ".validate": "$v.matches(/^[thgo]$/) && newData.isNumber()" }
+          }
+        },
+        "komut": {
+          ".write": "auth != null && root.child('uyeler').child($dev).child(auth.uid).exists()",
+          "hedef": {
+            ".validate": "newData.hasChildren(['t', 'm', 'n', 'z'])",
+            "t": { ".validate": "newData.isNumber() && newData.val() >= 10 && newData.val() <= 30" },
+            "m": { ".validate": "newData.isString() && newData.val().matches(/^(manual|program|off)$/)" },
+            "n": { ".validate": "newData.isNumber()" },
+            "z": { ".validate": "newData.val() === now" },
+            "$x": { ".validate": false }
+          },
+          "ayar": {
+            "prog": { ".validate": "newData.isString() && newData.val().matches(/^(tasarruf|is|konfor|ozel)$/)" },
+            "cwd": { ".validate": "newData.isString() && newData.val().length <= 80" },
+            "cwe": { ".validate": "newData.isString() && newData.val().length <= 80" },
+            "temps": {
+              "$t": { ".validate": "$t.matches(/^(ev|uyku|disari|kullanici)$/) && newData.isNumber() && newData.val() >= 10 && newData.val() <= 30" }
+            },
+            "$a": { ".validate": "$a.matches(/^(awayEnabled|awayMinutes|awayTemp|windowDetect|calib|boostUntil|boostTemp|holFrom|holTo|holTemp)$/) && (newData.isNumber() || newData.isBoolean())" }
+          },
+          "uye": { ".validate": "newData.isNumber()" },
+          "$x": { ".validate": false }
+        },
+        "ayar": {
+          ".write": "auth != null && root.child('uyeler').child($dev).child(auth.uid).exists()",
+          "preset": { ".validate": "newData.isString() && newData.val().length <= 20" },
+          "home": {
+            "name": { ".validate": "newData.isString() && newData.val().length <= 60" },
+            "place": { ".validate": "newData.isString() && newData.val().length <= 120" },
+            "lat": { ".validate": "newData.isNumber()" },
+            "lon": { ".validate": "newData.isNumber()" },
+            "$x": { ".validate": false }
+          },
+          "cost": {
+            "$c": { ".validate": "$c.matches(/^(m3h|price)$/) && newData.isNumber()" }
+          },
+          "$x": { ".validate": false }
+        },
+        "$diger": { ".validate": false }
+      }
+    },
+
+    "uyeler": {
+      "$dev": {
+        ".read": "auth != null && (auth.uid === $dev || data.child(auth.uid).exists())",
+        ".write": "auth != null && !newData.exists() && (auth.uid === $dev || data.child(auth.uid).child('rol').val() === 'sahip')",
+        "$uid": {
+          ".write": "auth != null && ((auth.uid === $uid && !data.exists() && newData.exists()) || (!newData.exists() && $uid !== auth.uid && data.parent().child(auth.uid).child('rol').val() === 'sahip') || (!newData.exists() && $uid === auth.uid && data.child('rol').val() !== 'sahip'))",
+          ".validate": "newData.hasChildren(['rol', 'kod', 'ad', 'z'])",
+          "kod": { ".validate": "newData.isString() && newData.val().matches(/^[2-9A-HJ-NP-Z]{8}$/) && root.child('eslesme').child(newData.val()).child('dev').val() === $dev && root.child('eslesme').child(newData.val()).child('z').val() > now - 900000 && !newData.parent().parent().parent().parent().child('eslesme').child(newData.val()).exists()" },
+          "rol": { ".validate": "(newData.val() === 'sahip' && !root.child('uyeler').child($dev).exists()) || (newData.val() === 'uye' && root.child('uyeler').child($dev).exists())" },
+          "ad": { ".validate": "newData.isString() && newData.val().length <= 80" },
+          "z": { ".validate": "newData.val() === now" },
+          "$x": { ".validate": false }
+        }
+      }
+    },
+
+    "eslesme": {
+      "$kod": {
+        ".read": "auth != null",
+        ".write": "auth != null && ((newData.exists() && (!data.exists() || data.child('dev').val() === auth.uid || data.child('z').val() < now - 900000) && (newData.child('dev').val() === auth.uid || root.child('uyeler').child(newData.child('dev').val()).child(auth.uid).child('rol').val() === 'sahip')) || (!newData.exists() && (data.child('dev').val() === auth.uid || root.child('uyeler').child(data.child('dev').val()).child(auth.uid).child('rol').val() === 'sahip' || newData.parent().parent().child('uyeler').child(data.child('dev').val()).child(auth.uid).child('kod').val() === $kod)))",
+        ".validate": "$kod.matches(/^[2-9A-HJ-NP-Z]{8}$/) && newData.hasChildren(['dev', 'z'])",
+        "dev": { ".validate": "newData.isString() && newData.val().length <= 128" },
+        "z": { ".validate": "newData.val() === now" },
+        "$x": { ".validate": false }
+      }
+    },
+
+    "kullanicilar": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        "cihazlar": {
+          "$dev": {
+            "ad": { ".validate": "newData.isString() && newData.val().length <= 60" },
+            "z": { ".validate": "newData.isNumber()" },
+            "$x": { ".validate": false }
+          }
+        },
+        "$x": { ".validate": false }
+      }
+    }
   }
 }

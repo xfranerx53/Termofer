@@ -68,6 +68,7 @@ input,select{font:inherit;font-size:16px;color:var(--tx);background:#fff;border:
 .tabs button{flex:1;padding:9px;border-radius:9px;font-weight:600;color:var(--mu)}.tabs .a{background:#2f80ed;color:#fff}
 #hd button.rec{background:rgba(255,255,255,.3);border-radius:50%;animation:pl 1s infinite}@keyframes pl{50%{opacity:.45}}
 .stat{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.link{color:#2f80ed;font-weight:600;font-size:15px;padding:8px}.code{font-size:34px;font-weight:800;letter-spacing:.12em;text-align:center;user-select:all}.col{display:flex;flex-direction:column;gap:10px}
 .stat .card b{font-size:34px;font-weight:800}.stat small{display:block;color:var(--mu)}
 </style>
 </head>
@@ -79,6 +80,7 @@ input,select{font:inherit;font-size:16px;color:var(--tx);background:#fff;border:
     <div class="field"><div class="pw"><input id="pass" type="password" placeholder="Şifre" autocomplete="current-password" autocapitalize="off" spellcheck="false"><button type="button" class="eye" id="eye">Göster</button></div><label class="chk"><input type="checkbox" id="remPass">Hatırla</label></div>
     <button type="submit" class="btn" id="loginBtn">Giriş yap</button>
     <div class="err" id="loginErr" role="alert"></div>
+    <div style="display:flex;justify-content:space-between"><button type="button" class="link" id="toReg">Hesap oluştur</button><button type="button" class="link" id="forgot">Şifremi unuttum</button></div>
   </form>
 </section>
 
@@ -111,9 +113,29 @@ input,select{font:inherit;font-size:16px;color:var(--tx);background:#fff;border:
     <button data-go="calib">Sensör Kalibrasyonu <i>›</i></button>
     <button data-go="away">Boş Ev Modu <i>›</i></button>
     <button data-go="prot">Koruma ve Maliyet <i>›</i></button>
+    <button data-go="devs">Cihazlarım <i>›</i></button>
+    <button data-go="members">Aile Üyeleri <i>›</i></button>
     <button data-go="homeset">Ev Ayarları <i>›</i></button>
     <button data-go="dev">Cihaz Bilgileri <i>›</i></button>
-    <button id="logout" style="color:var(--bad)">Çıkış yap</button>
+    <button data-go="acc">Hesabım <i>›</i></button>
+  </div>
+
+  <div class="view sub" id="add" hidden>
+    <div class="card col"><b>1. Alıcıyı internete bağla</b><span class="mu">Kombi yanındaki alıcıyı fişe tak. Telefonunun Wi-Fi listesinden <b>Termofer-Kurulum</b> ile başlayan ağa bağlan, açılan sayfada evinin Wi-Fi ağını seçip şifresini yaz. Alıcı daha önce bağlandıysa bu adımı atla.</span></div>
+    <div class="card col"><b>2. Kodu yaz</b><span class="mu">Oda ünitesinin ekranında 8 haneli bir kod belirir. Aile üyesi olarak davet edildiysen sana verilen kodu yaz.</span>
+      <form id="addForm" class="col" novalidate><input id="aCode" placeholder="ABCD-EFGH" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" style="font-size:26px;font-weight:800;letter-spacing:.12em;text-align:center;text-transform:uppercase">
+      <input id="aName" placeholder="Ev adı (ör. Evim, Yazlık)" maxlength="40"><button class="btn" id="aGo">Cihazı ekle</button><div class="err" id="aErr" role="alert"></div></form></div>
+    <button class="link" id="aAcc">Hesabım ve çıkış</button>
+  </div>
+  <div class="view sub menu" id="devs" hidden><div id="dList"></div><button id="dAdd" style="color:#2f80ed">+ Yeni cihaz ekle</button></div>
+  <div class="view sub" id="members" hidden>
+    <div class="card"><b>Bu evi kullananlar</b><div id="mList"></div></div>
+    <div class="card col" id="mInv"><b>Aile üyesi davet et</b><span class="mu">Kod oluştur ve kişiye gönder. Kişi uygulamada kendi hesabını açıp Cihaz Ekle sayfasına bu kodu yazar. Kod 15 dakika geçerlidir ve bir kez kullanılır.</span><div class="code" id="mCode" hidden></div><button class="btn" id="mGo" style="background:#2f80ed">Davet kodu oluştur</button></div>
+    <div class="card col"><span class="mu" id="mLeaveTxt"></span><button class="btn" id="mLeave" style="background:var(--bad)"></button><div class="err" id="mErr" role="alert"></div></div>
+  </div>
+  <div class="view sub" id="acc" hidden>
+    <div class="card col"><b>Hesabım</b><span id="accMail"></span><button class="btn" id="accPw" style="background:#2f80ed">Şifre değiştirme e-postası gönder</button><button class="btn" id="logout" style="background:#8a8f98">Çıkış yap</button><div class="mu" id="accMsg" role="status"></div></div>
+    <div class="card col"><b>Hesabı sil</b><span class="mu">Hesabın, sahibi olduğun cihazların tüm kayıtları ve bu cihazlardaki diğer kişilerin erişimi kalıcı olarak silinir. Geri alınamaz.</span><input id="delPw" type="password" placeholder="Onaylamak için şifreni yaz" autocomplete="current-password"><button class="btn" id="delGo" style="background:var(--bad)">Hesabımı kalıcı olarak sil</button><div class="err" id="delErr" role="alert"></div></div>
   </div>
 
   <div class="view sub" id="temps" hidden><div class="card"><p class="mu">Tüm modların hedef sıcaklıklarını buradan ayarlayabilirsiniz.</p><div id="tlist"></div></div><button class="btn" id="saveT">Kaydet</button></div>
@@ -165,7 +187,7 @@ input,select{font:inherit;font-size:16px;color:var(--tx);background:#fff;border:
     <p class="mu" id="notifTxt">Uyarılar (cihaz çevrimdışı, don, pencere, ısıtıyor ama ısınmıyor) uygulama arka plandayken telefona bildirim olarak düşer. Uygulama tamamen kapalıyken bildirim için sunucu gerekir.</p>
   </div><button class="btn" id="saveR">Kaydet</button></div>
 
-  <div class="view sub" id="homeset" hidden><div class="card" style="display:flex;flex-direction:column;gap:12px"><b>Evin İsmi ve Yeri</b><input id="hn" placeholder="Ev adı"><input id="adr" placeholder="Şehir veya ilçe (ör. Kadıköy)"><button class="btn" id="srch" style="background:#2f80ed">Adresi ara</button><div id="res"></div><button class="btn" id="loc" style="background:#2f80ed">Konumumu kullan</button><div class="mu" id="locTxt">Konum seçilmedi</div></div><button class="btn" id="saveH">Kaydet</button></div>
+  <div class="view sub" id="homeset" hidden><div class="card" style="display:flex;flex-direction:column;gap:12px"><b>Evin İsmi ve Yeri</b><input id="hn" placeholder="Ev adı" maxlength="60"><input id="adr" placeholder="Şehir veya ilçe (ör. Kadıköy)"><button class="btn" id="srch" style="background:#2f80ed">Adresi ara</button><div id="res"></div><button class="btn" id="loc" style="background:#2f80ed">Konumumu kullan</button><div class="mu" id="locTxt">Konum seçilmedi</div></div><button class="btn" id="saveH">Kaydet</button></div>
 
   <div class="view sub" id="dev" hidden><div class="card" id="devInfo"></div></div>
 
@@ -179,8 +201,8 @@ input,select{font:inherit;font-size:16px;color:var(--tx);background:#fff;border:
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, setPersistence, browserLocalPersistence, browserSessionPersistence } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getDatabase, ref, onValue, update, set, get, query, orderByKey, startAt, endAt } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, sendEmailVerification, reauthenticateWithCredential, EmailAuthProvider, deleteUser, onAuthStateChanged, signOut, setPersistence, browserLocalPersistence, browserSessionPersistence } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getDatabase, ref, onValue, update, set, get, query, orderByKey, startAt, endAt, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCmDlYLOUZwUcQgtymFhy5DRHcLwfn4mGs",
@@ -189,10 +211,12 @@ const firebaseConfig = {
   projectId: "cosa-app-fd44a",
   appId: "1:119079002629:web:1cda4c0e61d6984ebdf26c",
 };
-const TMIN = 10, TMAX = 30, STEP = 0.5, OFFLINE = 60;
+const TMIN = 10, TMAX = 30, STEP = 0.5, OFFLINE = 90000;   // cihaz 30 sn'de bir haber verir
 const $ = id => document.getElementById(id);
 const fmt = (n, d = 1) => Number(n).toLocaleString("tr-TR", { minimumFractionDigits: d, maximumFractionDigits: d });
+const esc = x => String(x ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 const app = initializeApp(firebaseConfig), auth = getAuth(app), db = getDatabase(app);
+auth.languageCode = "tr";
 const MODES = { ev: ["🏠", "EV"], uyku: ["🌙", "UYKU"], disari: ["🚶", "DIŞARI"], kullanici: ["👤", "KULLANICI"] };
 const PROGS = {
   tasarruf: ["Tasarruf Modu", "Hafta içi 0-7 Uyku, 7-18 Dışarı, 18-24 Ev. Haftasonu 0-9 Uyku, 9-24 Ev", { wd: [[0, "uyku"], [7, "disari"], [18, "ev"]], we: [[0, "uyku"], [9, "ev"]] }],
@@ -200,117 +224,122 @@ const PROGS = {
   ozel: ["Özel Program", "Kendi saat aralıklarını çiz (hafta içi ve hafta sonu ayrı)", { wd: [], we: [] }],
   konfor: ["Konfor Modu", "Tüm günler 0-7 Uyku, 7-24 Ev", { wd: [[0, "uyku"], [7, "ev"]], we: [[0, "uyku"], [7, "ev"]] }],
 };
-const s = { target: 21, power: true, heating: false, temp: null, hum: null, lastSeen: 0, away: false, lastMotion: 0, awayEnabled: false, awayMinutes: 180, awayTemp: 17, frost: false, windowOpen: false, windowDetect: false, rssi: null, uptime: null, fw: "", progAt: 0, noRise: false, preheat: false, boostOn: false, boostUntil: 0, boostT: 24, holOn: false, holFrom: 0, holTo: 0, holT: 15, health: null, calib: 0 };
+// s: cihazın bildirdiği durum + cihaz ayarları, cfg: uygulama ayarları
+const S0 = () => ({ target: 21, base: 21, power: true, heating: false, temp: null, hum: null, sensor: true, lastSeen: 0, away: false, lastMotion: 0, awayEnabled: false, awayMinutes: 180, awayTemp: 17, frost: false, windowOpen: false, windowDetect: false, rssi: null, uptime: null, fw: "", noRise: false, preheat: false, boostOn: false, boostUntil: 0, boostT: 24, holOn: false, holFrom: 0, holTo: 0, holT: 15, health: null, calib: 0 });
+const s = S0();
 const AWAY_MIN = [30, 60, 90, 120, 180, 240, 360, 480, 720];   // dakika
-const cfg = { mode: "manual", preset: "ev", prog: "tasarruf", temps: { ev: 22, uyku: 20, disari: 18, kullanici: 21 }, home: {}, cost: {}, cwd: "0:1,7:0", cwe: "0:1,7:0" };
-let editUntil = 0, lastDb = {}, pend = null, ready = { t: false, c: false }, netOk = true, unsub = [], timer, outT = null, lastBucket = 0, view = "home";
+const C0 = () => ({ mode: "manual", preset: "ev", prog: "tasarruf", temps: { ev: 22, uyku: 20, disari: 18, kullanici: 21 }, home: {}, cost: {}, cwd: "0:1,7:0", cwe: "0:1,7:0" });
+const cfg = C0();
+let pend = null, ready = false, netOk = true, timer, outT = null, view = "home", skew = 0;
+let user = null, dev = null, devs = null, members = {}, unsubUser = [], unsubDev = [];
+const dref = p => ref(db, `cihazlar/${dev}/${p}`);
+const isOwner = () => members[user?.uid]?.rol === "sahip";
 
 /* ---------- Giriş ---------- */
 const store = {
   get: k => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
 };
-$("remEmail").checked = store.get("rem_email_on") === "1";
-$("remPass").checked = store.get("rem_pass_on") === "1";
+$("remEmail").checked = store.get("rem_email_on") !== "0";
+$("remPass").checked = store.get("rem_pass_on") !== "0";
 if ($("remEmail").checked) $("email").value = store.get("rem_email") || "";
 const AUTH_ERR = {
   "auth/invalid-credential": "E-posta veya şifre hatalı.", "auth/invalid-email": "E-posta adresi geçersiz.",
   "auth/user-not-found": "Bu e-posta ile kullanıcı yok.", "auth/wrong-password": "Şifre hatalı.",
-  "auth/network-request-failed": "İnternet bağlantısı yok.", "auth/too-many-requests": "Çok fazla deneme. Biraz bekleyip tekrar dene.",
+  "auth/network-request-failed": "İnternet bağlantısı yok.", "auth/email-already-in-use": "Bu e-posta ile zaten hesap var. Giriş yap ya da şifreni sıfırla.", "auth/weak-password": "Şifre en az 6 karakter olmalı.",
+  "auth/missing-password": "Şifreni yaz.", "auth/missing-email": "E-posta adresini yaz.", "auth/operation-not-allowed": "E-posta ile giriş henüz açılmamış.", "auth/user-disabled": "Bu hesap kapatılmış.", "auth/too-many-requests": "Çok fazla deneme. Biraz bekleyip tekrar dene.",
+};
+let reg = false;
+$("toReg").onclick = () => { reg = !reg; $("loginBtn").textContent = reg ? "Hesap oluştur" : "Giriş yap"; $("toReg").textContent = reg ? "Zaten hesabım var" : "Hesap oluştur"; $("pass").autocomplete = reg ? "new-password" : "current-password"; $("loginErr").textContent = ""; };
+$("forgot").onclick = async () => {
+  const m = $("email").value.trim(); if (!m) return $("loginErr").textContent = "Önce e-posta adresini yaz.";
+  try { await sendPasswordResetEmail(auth, m); $("loginErr").textContent = "Bu adrese kayıtlı bir hesap varsa şifre sıfırlama e-postası gönderildi. Gereksiz klasörüne de bak."; }
+  catch (err) { $("loginErr").textContent = AUTH_ERR[err.code] || "Gönderilemedi: " + err.code; }
 };
 $("loginForm").addEventListener("submit", async e => {
   e.preventDefault(); $("loginErr").textContent = ""; $("loginBtn").disabled = true;
   try {
     await setPersistence(auth, $("remPass").checked ? browserLocalPersistence : browserSessionPersistence);
-    await signInWithEmailAndPassword(auth, $("email").value.trim(), $("pass").value);
-    store.set("rem_email_on", $("remEmail").checked ? "1" : null);
+    const m = $("email").value.trim(), pw = $("pass").value;
+    if (reg) { const c = await createUserWithEmailAndPassword(auth, m, pw); sendEmailVerification(c.user).catch(() => {}); }
+    else await signInWithEmailAndPassword(auth, m, pw);
+    $("pass").value = ""; if (reg) $("toReg").click();
+    store.set("rem_email_on", $("remEmail").checked ? "1" : "0");
     store.set("rem_email", $("remEmail").checked ? $("email").value.trim() : null);
-    store.set("rem_pass_on", $("remPass").checked ? "1" : null);
+    store.set("rem_pass_on", $("remPass").checked ? "1" : "0");
   } catch (err) { $("loginErr").textContent = AUTH_ERR[err.code] || ("Giriş yapılamadı: " + (err.code || err.message)); }
   $("loginBtn").disabled = false;
 });
 $("eye").onclick = () => { const p = $("pass"), h = p.type === "password"; p.type = h ? "text" : "password"; $("eye").textContent = h ? "Gizle" : "Göster"; };
 $("logout").onclick = () => signOut(auth);
 
-onAuthStateChanged(auth, user => {
-  $("login").hidden = !!user; $("app").hidden = !user;
-  unsub.forEach(f => f()); unsub = []; ready = { t: false, c: false };
-  if (!user) return;
+onAuthStateChanged(auth, u => {
+  user = u; $("login").hidden = !!u; $("app").hidden = !u;
+  unsubUser.forEach(f => f()); unsubUser = []; pickDev(null); devs = null;
+  if (!u) return;
   go("home");
-  unsub.push(onValue(ref(db, "thermostat"), snap => {
-    const v = snap.val() || {};
-    lastDb = { t: v.targetTemp, p: v.power };
-    // boş ev modu ve alıcının kendi program geçişi hedefi kendisi değiştirir: manuele geçme
-    const awayNow = !!v.away, awayChg = awayNow !== s.away, progChg = (v.progAt || 0) !== s.progAt || !!v.boostOn !== s.boostOn || !!v.holOn !== s.holOn || !!v.boostOn || !!v.holOn;   // artırma/tatil de hedefi cihazda değiştirir
-    if (Date.now() > editUntil) {
-      // Cihazdan (tuş) hedef değişti: program modunda isek manuele geç, program geri almasın
-      if (ready.t && ready.c && cfg.mode === "program" && !awayNow && !awayChg && !progChg && typeof v.targetTemp === "number" && v.targetTemp !== s.target) { cfg.mode = "manual"; saveCfg({ mode: "manual" }); }
-      if (typeof v.targetTemp === "number") s.target = v.targetTemp;
-      if (typeof v.power === "boolean") s.power = v.power;
-    }
-    s.away = awayNow; s.lastMotion = v.lastMotion || 0; s.progAt = v.progAt || 0;
-    s.frost = !!v.frost; s.windowOpen = !!v.windowOpen; s.windowDetect = !!v.windowDetect;
-    s.rssi = typeof v.rssi === "number" ? v.rssi : null; s.uptime = typeof v.uptime === "number" ? v.uptime : null; s.fw = v.fw || "";
-    s.awayEnabled = !!v.awayEnabled; s.awayMinutes = v.awayMinutes || 180; s.awayTemp = typeof v.awayTemp === "number" ? v.awayTemp : 17;
-    s.heating = !!v.heating; s.calib = typeof v.calib === "number" ? v.calib : 0;
-    s.noRise = !!v.health?.noRise; s.health = v.health || null; s.preheat = !!v.preheat;
-    s.boostOn = !!v.boostOn; s.boostUntil = v.boostUntil || 0; s.boostT = typeof v.boostTemp === "number" ? v.boostTemp : 24;
-    s.holOn = !!v.holOn; s.holFrom = v.holFrom || 0; s.holTo = v.holTo || 0; s.holT = typeof v.holTemp === "number" ? v.holTemp : 15;
-    s.temp = typeof v.currentTemp === "number" ? v.currentTemp : null;
-    s.hum = typeof v.humidity === "number" ? v.humidity : null;
-    s.lastSeen = v.lastSeen || 0;
-    ready.t = true; reconcile(); logSample(); applyProgram(); render();
-  }, e => toast("Veri okunamadı: " + e.code)));
-  unsub.push(onValue(ref(db, "termofer"), snap => {
-    const v = snap.val() || {};
-    cfg.mode = v.mode || "manual"; cfg.preset = v.preset || "ev"; cfg.prog = v.prog || "tasarruf";
-    cfg.cwd = v.cwd || "0:1,7:0"; cfg.cwe = v.cwe || "0:1,7:0";
-    cfg.temps = { ...cfg.temps, ...(v.temps || {}) }; cfg.home = v.home || {}; cfg.cost = v.cost || {};
-    if (!mirrored) { mirrored = true; update(ref(db, "thermostat/sched"), schedOf()).catch(() => {}); }   // alıcı programı uygulama kapalıyken de uygulasın
-    ready.c = true; reconcile(); fetchOut(); applyProgram(); render();
-  }));
-  unsub.push(onValue(ref(db, ".info/connected"), c => { netOk = !!c.val(); render(); }));
+  unsubUser.push(onValue(ref(db, `kullanicilar/${u.uid}/cihazlar`), snap => {
+    const first = devs === null; devs = snap.val() || {};
+    const ids = Object.keys(devs);
+    if (!ids.length) { pickDev(null); if (view !== "acc") go("add"); return; }
+    if (!dev || !devs[dev]) { const l = store.get("last_dev"); pickDev(devs[l] ? l : ids[0]); if (!first || view === "add") go("home"); }
+    if (view === "devs") devsView();
+  }, e => toast("Cihaz listesi okunamadı: " + e.code)));
+  unsubUser.push(onValue(ref(db, ".info/connected"), c => { netOk = !!c.val(); render(); }));
+  unsubUser.push(onValue(ref(db, ".info/serverTimeOffset"), c => { skew = c.val() || 0; }));
 });
+// Ekrandaki cihazı seç; önceki cihazın dinleyicilerini kapat
+function pickDev(d) {
+  unsubDev.forEach(f => f()); unsubDev = []; clearTimeout(timer); pend = null; ready = false; members = {}; outT = null;
+  Object.assign(s, S0()); Object.assign(cfg, C0()); sent.clear(); dev = d;
+  if (!d) return;
+  store.set("last_dev", d);
+  const lost = e => {                                       // cihaz sahibi erişimi kaldırdı ya da cihaz sıfırlandı
+    if (dev !== d || !user) return;
+    if (!/permission/i.test(e.code + e.message)) return toast("Veri okunamadı: " + e.code);
+    pickDev(null); alertMsg = "Bu cihaza erişimin kaldırılmış."; update(ref(db), { [`kullanicilar/${user.uid}/cihazlar/${d}`]: null }).catch(() => {});
+  };
+  unsubDev.push(onValue(dref("durum"), snap => {
+    const v = snap.val() || {}, num = (x, y) => typeof x === "number" ? x : y;
+    if (pend && pend.n && v.n === pend.n) pend = null;       // cihaz komutu uyguladı
+    if (!pend) { s.target = num(v.targetTemp, 21); s.power = v.power !== false; cfg.mode = v.mode || "manual"; }
+    s.base = num(v.base, s.target); s.sensor = v.sensor !== false; s.away = !!v.away; s.lastMotion = v.lastMotion || 0;
+    s.frost = !!v.frost; s.windowOpen = !!v.windowOpen; s.rssi = num(v.rssi, null); s.uptime = num(v.uptime, null); s.fw = v.fw || "";
+    s.heating = !!v.heating; s.noRise = !!v.health?.noRise; s.health = v.health || null; s.preheat = !!v.preheat; s.boostOn = !!v.boostOn; s.holOn = !!v.holOn;
+    s.temp = num(v.currentTemp, null); s.hum = num(v.humidity, null); s.lastSeen = v.lastSeen || 0;
+    ready = true; render();
+  }, lost));
+  unsubDev.push(onValue(dref("komut/ayar"), snap => {
+    const v = snap.val() || {}, num = (x, y) => typeof x === "number" ? x : y;
+    cfg.prog = v.prog || "tasarruf"; cfg.cwd = v.cwd || "0:1,7:0"; cfg.cwe = v.cwe || "0:1,7:0"; cfg.temps = { ...C0().temps, ...(v.temps || {}) };
+    s.awayEnabled = !!v.awayEnabled; s.awayMinutes = v.awayMinutes || 180; s.awayTemp = num(v.awayTemp, 17); s.windowDetect = !!v.windowDetect; s.calib = num(v.calib, 0);
+    s.boostUntil = v.boostUntil || 0; s.boostT = num(v.boostTemp, 24); s.holFrom = v.holFrom || 0; s.holTo = v.holTo || 0; s.holT = num(v.holTemp, 15);
+    render();
+  }, lost));
+  unsubDev.push(onValue(dref("ayar"), snap => { const v = snap.val() || {}; cfg.preset = v.preset || "ev"; cfg.home = v.home || {}; cfg.cost = v.cost || {}; fetchOut(); render(); }, lost));
+  unsubDev.push(onValue(ref(db, "uyeler/" + d), snap => { members = snap.val() || {}; if (view === "members") membersView(); }, lost));
+  render();
+}
 
-/* ---------- Komut ---------- */
-function push() {
-  clearTimeout(timer);
-  if (!pend) pend = { t: lastDb.t, p: lastDb.p, n: 0 };   // değişiklikten önceki değeri hatırla
-  timer = setTimeout(send, 400);
+/* ---------- Komut: uygulama "komut"a yazar, cihaz uygulayınca aynı numarayı "durum"da geri bildirir ---------- */
+function push(t = s.target) {
+  clearTimeout(timer); pend = { n: 0 };                      // gönderilene/onaylanana kadar ekrandaki değeri koru
+  timer = setTimeout(() => {
+    const d = dev, n = 1 + Math.floor(Math.random() * 2147483646); pend = { n };
+    set(dref("komut/hedef"), { t, m: cfg.mode, n, z: serverTimestamp() }).then(() => toast("")).catch(e => toast("Gönderilemedi: " + e.code));
+    setTimeout(() => {
+      if (dev !== d || pend?.n !== n) return;
+      pend = null; toast(online() ? "Cihaz henüz yanıt vermedi." : "Cihaz çevrimdışı. Bağlanınca bu ayar uygulanacak.");
+    }, 12000);
+  }, 350);
 }
-function send() {
-  const t = s.target, p = s.power;
-  update(ref(db, "thermostat"), { targetTemp: t, power: p })
-    .then(() => { toast(""); setTimeout(() => verify(t, p), 5000); })
-    .catch(e => toast("Gönderilemedi: " + e.code));
-}
-// Cihaz eski değeri geri yazdıysa (yarış durumu) değişikliği en fazla 2 kez yeniden gönder
-async function verify(t, p) {
-  if (t !== s.target || p !== s.power) return;            // araya yeni değişiklik girmiş
-  try {
-    const v = (await get(ref(db, "thermostat"))).val() || {};
-    if (v.targetTemp === t && v.power === p) { pend = null; return; }
-    if (pend && v.targetTemp === pend.t && v.power === pend.p && pend.n < 2) { pend.n++; editUntil = Date.now() + 3000; send(); }
-    else pend = null;                                     // başka biri (cihaz) değiştirmiş: dokunma
-  } catch { pend = null; }
-}
-// Güç/mod tutarlılığı: cihazdan açma-kapama yapılınca uygulamadaki mod da uyar
-function reconcile() {
-  if (!(ready.t && ready.c) || Date.now() <= editUntil) return;
-  if (!s.power && cfg.mode !== "off") { cfg.mode = "off"; saveCfg({ mode: "off" }); }
-  else if (s.power && cfg.mode === "off") { cfg.mode = "manual"; saveCfg({ mode: "manual" }); }
-}
-let mirrored = false;
-const schedOf = () => ({ mode: cfg.mode, prog: cfg.prog, temps: cfg.temps, cwd: cfg.cwd, cwe: cfg.cwe });
-function saveCfg(o) {
-  if ("mode" in o || "prog" in o || "temps" in o || "cwd" in o || "cwe" in o) update(ref(db, "thermostat/sched"), schedOf()).catch(() => {});   // alıcıya yansıt
-  return update(ref(db, "termofer"), o).catch(e => toast("Kaydedilemedi: " + e.code));
-}
-function setTarget(v, userEdit = true) {
+const saveAyar = o => update(dref("komut/ayar"), o).catch(e => { toast("Kaydedilemedi: " + e.code); throw e; });   // cihazın uyguladığı ayarlar
+const saveCfg = o => update(dref("ayar"), o).catch(e => { toast("Kaydedilemedi: " + e.code); throw e; });          // sadece uygulamanın ayarları
+function setTarget(v) {
   v = Math.min(TMAX, Math.max(TMIN, Math.round(v / STEP) * STEP));
   if (v === s.target) return;
-  if (cfg.mode === "program" && userEdit) { cfg.mode = "manual"; saveCfg({ mode: "manual" }); }
-  s.target = v; editUntil = Date.now() + 3000; render(); push();
+  if (cfg.mode === "program" || s.power) cfg.mode = "manual"; // elle değişiklik programdan çıkarır
+  s.target = v; push(); render();
 }
 $("minus").onclick = () => setTarget(s.target - STEP);
 $("plus").onclick = () => setTarget(s.target + STEP);
@@ -328,13 +357,13 @@ svg.addEventListener("pointerup", () => drag = false);
 svg.addEventListener("pointercancel", () => drag = false);
 $("modes").onclick = e => {
   const m = e.target.closest("button")?.dataset.m; if (!m) return;
-  cfg.mode = m; s.power = m !== "off"; editUntil = Date.now() + 3000;
-  if (m === "program") applyProgram(true);
-  saveCfg({ mode: m }); render(); push();
+  cfg.mode = m; s.power = m !== "off";
+  if (m !== "off") s.target = m === "program" ? cfg.temps[progMode()] : s.base;
+  push(s.base); render();                                    // sadece mod değişti: temel hedef aynı kalır
 };
 $("chips").onclick = e => {
   const k = e.target.closest("button")?.dataset.k; if (!k || cfg.mode !== "manual") return;
-  cfg.preset = k; saveCfg({ preset: k }); setTarget(cfg.temps[k]); render();
+  cfg.preset = k; saveCfg({ preset: k }).catch(() => {}); setTarget(cfg.temps[k]); render();
 };
 
 /* ---------- Sesli komut ---------- */
@@ -402,7 +431,7 @@ $("goMic").onclick = () => {
   try { rec.start(); } catch { rec = null; }
 };
 
-/* ---------- Haftalık program (uygulama açıkken uygulanır) ---------- */
+/* ---------- Haftalık program (cihaz uygular; burada sadece gösterilir) ---------- */
 const IDX = ["ev", "uyku", "disari"];
 const parseCust = str => String(str || "").split(",").map(x => x.split(":")).filter(a => a.length === 2 && isFinite(+a[0])).map(a => [+a[0], IDX[+a[1]] || "ev"]);
 function progMode(d = new Date()) {
@@ -412,12 +441,7 @@ function progMode(d = new Date()) {
   segs.forEach(([f, k]) => { if (f <= h) m = k; });
   return m;
 }
-function applyProgram(force) {
-  if (cfg.mode !== "program" || !s.power || s.away || s.boostOn || s.holOn) return;   // artırma/tatil veya ev boşken program hedefi ezmesin
-  const t = cfg.temps[progMode()];
-  if (t != null && t !== s.target && (force || Date.now() > editUntil)) { s.target = t; editUntil = Date.now() + 3000; push(); }
-}
-setInterval(() => { applyProgram(); render(); }, 30000);
+setInterval(() => render(), 30000);
 
 /* ---------- Dış sıcaklık ---------- */
 async function fetchOut() {
@@ -429,25 +453,20 @@ async function fetchOut() {
 }
 setInterval(fetchOut, 15 * 60000);
 
-/* ---------- Kayıt (uygulama açıkken 10 dk'da bir) ---------- */
-const key = b => String(b).padStart(8, "0");
-function logSample() {
-  const b = Math.floor(Date.now() / 600000);
-  if (b === lastBucket || s.temp == null || !online()) return;
-  lastBucket = b;
-  set(ref(db, "termofer/history/" + key(b)), { t: s.temp, h: s.hum ?? null, g: s.target, o: s.heating && s.power ? 1 : 0 }).catch(() => {});
-}
+const key = b => String(b).padStart(8, "0");   // geçmiş kaydı anahtarı: 10 dakikalık dilim (kayıtları cihaz yazar)
 
 /* ---------- Çizim ---------- */
-const online = () => netOk && s.lastSeen && (Date.now() / 1000 - s.lastSeen) < OFFLINE;
+const ageMs = () => Date.now() + skew - s.lastSeen;
+const online = () => netOk && !!s.lastSeen && ageMs() < OFFLINE;
 const CX = 150, CY = 140, R = 118, A0 = 145, SW = 250;
 const ang = v => A0 + (Math.min(TMAX, Math.max(TMIN, v)) - TMIN) / (TMAX - TMIN) * SW;
 const pt = a => [CX + R * Math.cos(a * Math.PI / 180), CY + R * Math.sin(a * Math.PI / 180)];
 const arc = (a, b) => { const [x1, y1] = pt(a), [x2, y2] = pt(b); return `M${x1.toFixed(1)} ${y1.toFixed(1)} A${R} ${R} 0 ${b - a > 180 ? 1 : 0} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`; };
 $("trk").setAttribute("d", arc(A0, A0 + SW));
 function render() {
+  if (!dev) return;
   const on = online();
-  $("hname").textContent = cfg.home.name || "Termofer";
+  $("hname").textContent = (cfg.home.name || devs?.[dev]?.ad || "Termofer") + (Object.keys(devs || {}).length > 1 ? " ▾" : "");
   $("pDev").className = "pill " + (on ? "on" : "bad");
   $("devTxt").textContent = !netOk ? "Çevrimdışı" : on ? "Cihaz" : "Cihaz yok";
   $("out").textContent = outT == null ? "--" : fmt(outT) + "°";
@@ -478,9 +497,10 @@ function notify(t) {
   navigator.serviceWorker?.ready.then(r => r.showNotification("Termofer", { body: t, icon: "icon-192.png", tag: "termofer" })).catch(() => { try { new Notification("Termofer", { body: t }); } catch {} });
 }
 function alerts() {
-  if (!ready.t) return [];
+  if (!ready) return [];
   const L = [], on = online();
   if (netOk && !on) L.push(["off", "🔴 Cihaz çevrimdışı: kombi kontrolü yapılamıyor olabilir", 1]);
+  if (on && !s.sensor) L.push(["sens", "📡 Oda ünitesinden veri gelmiyor. Kombi güvenlik için kapalı; ünitenin fişini ve mesafesini kontrol et", 1]);
   if (s.noRise) L.push(["noRise", "⚠ Kombi ısıtıyor ama sıcaklık artmıyor. Gaz, kombi veya pencereyi kontrol et", 1]);
   if (on && s.frost) L.push(["frost", "❄ Don koruması devrede", 1]);
   if (on && s.windowOpen) L.push(["win", "🪟 Pencere açık algılandı: ısıtma durdu", 1]);
@@ -490,20 +510,21 @@ function alerts() {
   if (s.preheat && cfg.mode === "program") L.push(["", "♨ Ön ısıtma: hedefe zamanında ulaşmak için erken başladı", 0]);
   return L;
 }
+let alertMsg = "";
 const toast = t => $("toast").textContent = t;
 
 /* ---------- Sayfalar ---------- */
-const TITLES = { home: "Termofer", menu: "Ayarlar", temps: "Sıcaklık Ayarları", prog: "Haftalık Program Ayarları", away: "Boş Ev Modu", prot: "Koruma ve Maliyet", homeset: "Ev Ayarları", dev: "Cihaz Bilgileri", rep: "Raporlar", calib: "Sensör Kalibrasyonu", boost: "Artırma ve Tatil", cust: "Özel Program" };
-const PARENT = { menu: "home", rep: "home", cust: "prog" };
+const TITLES = { home: "Termofer", menu: "Ayarlar", temps: "Sıcaklık Ayarları", prog: "Haftalık Program Ayarları", away: "Boş Ev Modu", prot: "Koruma ve Maliyet", homeset: "Ev Ayarları", dev: "Cihaz Bilgileri", rep: "Raporlar", calib: "Sensör Kalibrasyonu", boost: "Artırma ve Tatil", cust: "Özel Program", add: "Cihaz Ekle", devs: "Cihazlarım", members: "Aile Üyeleri", acc: "Hesabım" };
+const PARENT = { menu: "home", rep: "home", cust: "prog", add: "devs" };
 function go(v) {
   view = v;
   Object.keys(TITLES).forEach(k => $(k).hidden = k !== v);
-  $("ttl").textContent = TITLES[v]; $("back").style.visibility = v === "home" ? "hidden" : "visible";
+  $("ttl").textContent = TITLES[v]; $("back").style.visibility = v === "home" || (v === "add" && !dev) ? "hidden" : "visible";
   $("hdr").style.visibility = v === "home" ? "visible" : "hidden";
-  if (v === "temps") tempsView(); if (v === "prog") progView(); if (v === "away") awayView(); if (v === "prot") protView(); if (v === "homeset") homeView(); if (v === "dev") devInfo(); if (v === "rep") report(); if (v === "boost") boostView(); if (v === "calib") calibView(); if (v === "cust") custView();
+  if (v === "temps") tempsView(); if (v === "prog") progView(); if (v === "away") awayView(); if (v === "prot") protView(); if (v === "homeset") homeView(); if (v === "dev") devInfo(); if (v === "rep") report(); if (v === "boost") boostView(); if (v === "calib") calibView(); if (v === "cust") custView(); if (v === "devs") devsView(); if (v === "members") membersView(); if (v === "acc") accView(); if (v === "add") addView();
   scrollTo(0, 0); render();
 }
-$("back").onclick = () => go(PARENT[view] || "menu");
+$("back").onclick = () => go(!dev ? "add" : PARENT[view] || "menu");
 $("goSet").onclick = () => go("menu"); $("goRep").onclick = () => go("rep");
 $("menu").onclick = e => { const g = e.target.closest("[data-go]")?.dataset.go; if (g) go(g); };
 $("pDev").onclick = () => go("dev");
@@ -515,7 +536,7 @@ function tempsView() {
   draw();
   $("tlist").onclick = e => { const b = e.target.closest("button"); if (!b) return; tmp[b.dataset.k] = Math.min(TMAX, Math.max(TMIN, tmp[b.dataset.k] + b.dataset.d * STEP)); draw(); };
 }
-$("saveT").onclick = () => { cfg.temps = { ...tmp }; saveCfg({ temps: tmp }); applyProgram(true); go("menu"); };
+$("saveT").onclick = () => saveAyar({ temps: tmp }).then(() => go("menu"), () => {});
 
 let pSel = "tasarruf";
 function progView() {
@@ -523,7 +544,7 @@ function progView() {
   $("plist").innerHTML = Object.entries(PROGS).map(([k, [n, d]]) => `<label class="opt"><input type="radio" name="p" value="${k}" ${k === pSel ? "checked" : ""}><span><b>${n}</b><br><span class="mu">${d}</span></span></label>`).join("");
   $("plist").onchange = e => pSel = e.target.value;
 }
-$("saveP").onclick = () => { cfg.prog = pSel; saveCfg({ prog: pSel }); applyProgram(true); go("menu"); };
+$("saveP").onclick = () => saveAyar({ prog: pSel }).then(() => go("menu"), () => {});
 
 /* ---------- Özel program editörü ---------- */
 let ce = { wd: [], we: [] };
@@ -549,8 +570,7 @@ $("cust").onclick = e => {
 $("editC").onclick = () => go("cust");
 $("saveC").onclick = () => {
   const str = a => a.map(([x, m]) => [x, m]).sort((p, q) => p[0] - q[0]).map(([x, m], i) => (i === 0 ? 0 : x) + ":" + m).join(",");
-  cfg.cwd = str(ce.wd); cfg.cwe = str(ce.we); cfg.prog = "ozel";
-  saveCfg({ cwd: cfg.cwd, cwe: cfg.cwe, prog: "ozel" }); applyProgram(true); go("prog");
+  saveAyar({ cwd: str(ce.wd), cwe: str(ce.we), prog: "ozel" }).then(() => go("prog"), () => {});
 };
 
 /* ---------- Sensör kalibrasyonu, hava durumu, ev ısı modeli ---------- */
@@ -572,7 +592,7 @@ async function calibView() {
   $("cLoc").hidden = cfg.home.lat != null; drawCal();
   if (cfg.home.lat == null) return $("cWx").textContent = "Hava durumu için önce evin konumunu seç.";
   $("cWx").textContent = "Hava durumu yükleniyor…";
-  try { const w = await wxNow(); $("cWx").innerHTML = `📍 ${cfg.home.place || cfg.home.name || "Ev konumu"}: <b>${fmt(w.temperature_2m)}°</b> · nem %${fmt(w.relative_humidity_2m, 0)} · rüzgâr ${fmt(w.wind_speed_10m, 0)} km/sa · ${WXN[w.weather_code] || ""}`; }
+  try { const w = await wxNow(); $("cWx").innerHTML = `📍 ${esc(cfg.home.place || cfg.home.name || "Ev konumu")}: <b>${fmt(w.temperature_2m)}°</b> · nem %${fmt(w.relative_humidity_2m, 0)} · rüzgâr ${fmt(w.wind_speed_10m, 0)} km/sa · ${WXN[w.weather_code] || ""}`; }
   catch { $("cWx").textContent = "Hava durumu alınamadı. İnterneti kontrol et."; }
 }
 $("calib").onclick = async e => {
@@ -621,7 +641,7 @@ async function runModel() {
   out.textContent = "Hesaplanıyor…";
   const end = Date.now(), from = end - 7 * 864e5, rows = [];
   try {
-    (await get(query(ref(db, "termofer/history"), orderByKey(), startAt(key(from / 600000 | 0)), endAt(key(end / 600000 | 0))))).forEach(c => { rows.push({ k: +c.key, ...c.val() }); });
+    (await get(query(dref("gecmis"), orderByKey(), startAt(key(from / 600000 | 0)), endAt(key(end / 600000 | 0))))).forEach(c => { rows.push({ k: +c.key, ...c.val() }); });
   } catch (e) { return out.textContent = "Kayıtlar okunamadı: " + e.code; }
   let outs = [];
   try {
@@ -686,7 +706,7 @@ $("boost").onclick = e => {
   }
   if (b.id === "hCancel") dbSet({ holFrom: 0, holTo: 0 }, "Tatil iptal edildi");
 };
-function dbSet(o, msg) { return update(ref(db, "thermostat"), o).then(() => { toast(msg); vmsg(msg); setTimeout(() => toast(""), 4000); }).catch(e => toast("Kaydedilemedi: " + e.code)); }
+function dbSet(o, msg) { return update(dref("komut/ayar"), o).then(() => { toast(msg); vmsg(msg); setTimeout(() => toast(""), 4000); }).catch(e => toast("Kaydedilemedi: " + e.code)); }
 function startBoost(hours, t) { return dbSet({ boostUntil: Math.floor(Date.now() / 1000 + hours * 3600), boostTemp: t }, `Artırma başladı: ${hours} saat, ${fmt(t)}°`); }
 
 let aw = {};
@@ -705,7 +725,7 @@ function awayView() {
   };
 }
 $("saveA").onclick = () => {
-  update(ref(db, "thermostat"), { awayEnabled: aw.en, awayMinutes: AWAY_MIN[aw.i], awayTemp: aw.t }).then(() => go("menu")).catch(e => toast("Kaydedilemedi: " + e.code));
+  saveAyar({ awayEnabled: aw.en, awayMinutes: AWAY_MIN[aw.i], awayTemp: aw.t }).then(() => go("menu"), () => {});
 };
 
 $("notifBtn").onclick = async () => {
@@ -720,8 +740,7 @@ function protView() {
 $("saveR").onclick = () => {
   const num = id => { const x = parseFloat(String($(id).value).replace(",", ".")); return isFinite(x) && x > 0 ? x : null; };
   const cost = { m3h: num("cM3"), price: num("cPr") };
-  cfg.cost = cost; saveCfg({ cost });
-  update(ref(db, "thermostat"), { windowDetect: $("pwOn").checked }).then(() => go("menu")).catch(e => toast("Kaydedilemedi: " + e.code));
+  Promise.all([saveCfg({ cost }), saveAyar({ windowDetect: $("pwOn").checked })]).then(() => go("menu"), () => {});
 };
 
 let hPos = {};
@@ -735,7 +754,7 @@ $("srch").onclick = async () => {
   try {
     const r = await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=5&language=tr&format=json`)).json();
     found = r.results || [];
-    $("res").innerHTML = found.length ? found.map((f, i) => `<button class="btn" data-i="${i}" style="background:#fff;color:var(--tx);border:1px solid var(--ln);margin-top:8px;text-align:left;font-weight:600">${[f.name, f.admin2, f.admin1, f.country].filter(Boolean).join(", ")}</button>`).join("") : '<p class="mu">Sonuç yok. Sadece şehir veya ilçe adı dene.</p>';
+    $("res").innerHTML = found.length ? found.map((f, i) => `<button class="btn" data-i="${i}" style="background:#fff;color:var(--tx);border:1px solid var(--ln);margin-top:8px;text-align:left;font-weight:600">${esc([f.name, f.admin2, f.admin1, f.country].filter(Boolean).join(", "))}</button>`).join("") : '<p class="mu">Sonuç yok. Sadece şehir veya ilçe adı dene.</p>';
   } catch { $("res").innerHTML = '<p class="mu">Arama yapılamadı. İnterneti kontrol et.</p>'; }
 };
 $("res").onclick = e => {
@@ -744,11 +763,91 @@ $("res").onclick = e => {
   if (!$("hn").value.trim()) $("hn").value = f.name;
   $("res").innerHTML = ""; locTxt();
 };
-$("saveH").onclick = () => { const h = { name: $("hn").value.trim(), lat: hPos.lat ?? null, lon: hPos.lon ?? null, place: hPos.place || "" }; cfg.home = h; saveCfg({ home: h }); fetchOut(); go("menu"); };
+$("saveH").onclick = () => { const h = { name: $("hn").value.trim(), lat: hPos.lat ?? null, lon: hPos.lon ?? null, place: hPos.place || "" }; saveCfg({ home: h }).then(() => { if (h.name) update(ref(db, `kullanicilar/${user.uid}/cihazlar/${dev}`), { ad: h.name.slice(0, 60) }).catch(() => {}); go("menu"); }, () => {}); };
+
+/* ---------- Cihaz ekleme, aile üyeleri, hesap ---------- */
+const ABC = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ", CODE = /^[2-9A-HJ-NP-Z]{8}$/;
+const normCode = x => x.toUpperCase().replace(/İ/g, "I").replace(/[^0-9A-Z]/g, "").slice(0, 8);
+const who = () => (user.email || "Kullanıcı").slice(0, 80);
+function addView() { $("aCode").value = ""; $("aName").value = ""; $("aErr").textContent = alertMsg; alertMsg = ""; $("aAcc").hidden = !!dev; }
+$("aCode").oninput = e => { const c = normCode(e.target.value); e.target.value = c.length > 4 ? c.slice(0, 4) + "-" + c.slice(4) : c; };
+$("aAcc").onclick = () => go("acc");
+$("addForm").onsubmit = async e => {
+  e.preventDefault(); const c = normCode($("aCode").value), err = t => $("aErr").textContent = t, uid = user.uid;
+  if (!CODE.test(c)) return err("Kod 8 haneli olmalı. 0, 1, O ve I karakterleri kullanılmaz.");
+  err(""); $("aGo").disabled = true;
+  try {
+    const d = (await get(ref(db, "eslesme/" + c))).val()?.dev;
+    if (!d) return err("Kod bulunamadı. Ekrandaki kodu kontrol et; kod 10 dakikada bir yenilenir.");
+    if (devs?.[d]) return err("Bu cihaz zaten listende.");
+    const name = $("aName").value.trim() || "Evim";
+    const claim = rol => update(ref(db), { [`uyeler/${d}/${uid}`]: { rol, kod: c, ad: who(), z: serverTimestamp() }, [`eslesme/${c}`]: null, [`kullanicilar/${uid}/cihazlar/${d}`]: { ad: name, z: Date.now() } });
+    let rol = "sahip";                                        // cihazın ilk kullanıcısı sahibi olur, sonrakiler üye
+    try { await claim(rol); } catch { rol = "uye"; await claim(rol); }
+    if (rol === "sahip") await update(ref(db, "cihazlar/" + d), { "ayar/home/name": name, "komut/ayar/prog": "tasarruf", "komut/uye": Date.now() }).catch(() => {});
+    pickDev(d); go("home");
+  } catch (x) { err(/permission/i.test(x.code + x.message) ? "Kodun süresi dolmuş. Ekrandaki yeni kodu yaz." : "Eklenemedi: " + (x.code || x.message)); }
+  finally { $("aGo").disabled = false; }
+};
+$("hname").onclick = () => { if (Object.keys(devs || {}).length > 1) go("devs"); };
+function devsView() {
+  $("dList").innerHTML = Object.entries(devs || {}).map(([k, v]) => `<button data-d="${esc(k)}"><span>🏠 ${esc(v.ad || "Termofer")}</span><i>${k === dev ? "✓" : "›"}</i></button>`).join("");
+}
+$("dList").onclick = e => { const d = e.target.closest("button")?.dataset.d; if (!d) return; if (d !== dev) pickDev(d); go("home"); };
+$("dAdd").onclick = () => go("add");
+
+let inviteTimer;
+function membersView() {
+  $("mList").innerHTML = Object.entries(members).map(([k, m]) => `<div class="row"><span style="overflow-wrap:anywhere">${esc(m.ad)}${k === user.uid ? " (sen)" : ""}<br><span class="mu">${m.rol === "sahip" ? "Sahip" : "Üye"}</span></span>${isOwner() && k !== user.uid ? `<button class="link" data-rm="${esc(k)}" style="color:var(--bad)">Çıkar</button>` : ""}</div>`).join("");
+  $("mInv").hidden = !isOwner(); $("mErr").textContent = "";
+  $("mLeaveTxt").textContent = isOwner() ? "Cihazı bırakırsan tüm kayıtları silinir ve diğer üyelerin erişimi kalkar. Cihaz ekranda yeni bir kod gösterir ve başka bir hesaba eklenebilir." : "Ayrılırsan bu evi artık göremezsin. Yeniden katılmak için davet kodu gerekir.";
+  $("mLeave").textContent = isOwner() ? "Cihazı bırak" : "Bu evden ayrıl"; armed = null;
+}
+let armed = null;                                             // geri alınamayan işlemler ikinci dokunuşta yapılır
+const arm = (b, k, t) => { if (armed === k) { armed = null; return true; } armed = k; b.textContent = t; setTimeout(() => { if (armed === k) { armed = null; if (view === "members") membersView(); } }, 5000); return false; };
+$("mList").onclick = e => {
+  const b = e.target.closest("[data-rm]"); if (!b || !arm(b, "rm" + b.dataset.rm, "Emin misin?")) return;
+  set(ref(db, `uyeler/${dev}/${b.dataset.rm}`), null).catch(x => $("mErr").textContent = "Çıkarılamadı: " + x.code);
+};
+$("mGo").onclick = async () => {
+  const c = [...crypto.getRandomValues(new Uint8Array(8))].map(x => ABC[x & 31]).join("");
+  try {
+    await set(ref(db, "eslesme/" + c), { dev, z: serverTimestamp() });
+    $("mCode").textContent = c.slice(0, 4) + "-" + c.slice(4); $("mCode").hidden = false; $("mGo").textContent = "Yeni kod oluştur";
+    clearTimeout(inviteTimer); inviteTimer = setTimeout(() => $("mCode").hidden = true, 14 * 60000);
+  } catch (x) { $("mErr").textContent = "Kod oluşturulamadı: " + x.code; }
+};
+// Sahip: cihazı verisiyle bırakır. Üye: sadece kendi erişimini kaldırır.
+async function leaveDev(d, owner) {
+  const uid = user.uid;
+  await update(ref(db), { [`kullanicilar/${uid}/cihazlar/${d}`]: null, ...(owner ? { [`uyeler/${d}`]: null, [`cihazlar/${d}`]: null } : { [`uyeler/${d}/${uid}`]: null }) });
+}
+$("mLeave").onclick = async () => {
+  if (!arm($("mLeave"), "leave", "Eminim, devam et")) return;
+  const d = dev, o = isOwner(); $("mLeave").disabled = true;
+  unsubDev.forEach(f => f()); unsubDev = [];                  // kendi çıkışımız "erişim kaldırıldı" uyarısı üretmesin
+  try { await leaveDev(d, o); } catch (x) { pickDev(d); $("mErr").textContent = "Yapılamadı: " + x.code; }
+  $("mLeave").disabled = false;
+};
+
+function accView() { $("accMail").textContent = user.email; $("accMsg").textContent = ""; $("delPw").value = ""; $("delErr").textContent = ""; }
+$("accPw").onclick = () => sendPasswordResetEmail(auth, user.email).then(() => $("accMsg").textContent = "E-posta gönderildi. Gelen kutunu ve gereksiz klasörünü kontrol et.", e => $("accMsg").textContent = AUTH_ERR[e.code] || "Gönderilemedi: " + e.code);
+$("delGo").onclick = async () => {
+  const pw = $("delPw").value, u = user, err = t => $("delErr").textContent = t; if (!pw) return err("Şifreni yaz.");
+  $("delGo").disabled = true; err("");
+  try {
+    await reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email, pw));
+    unsubUser.forEach(f => f()); unsubUser = []; const list = Object.keys(devs || {}); pickDev(null);
+    for (const d of list) { const rol = (await get(ref(db, `uyeler/${d}/${u.uid}`)).catch(() => null))?.val()?.rol; if (rol) await leaveDev(d, rol === "sahip"); }
+    await set(ref(db, "kullanicilar/" + u.uid), null);
+    await deleteUser(u); store.set("last_dev", null);
+  } catch (x) { err(AUTH_ERR[x.code] || "Silinemedi: " + (x.code || x.message)); }
+  $("delGo").disabled = false;
+};
 
 function devInfo() {
-  const on = online(), age = s.lastSeen ? Math.max(0, Math.round(Date.now() / 1000 - s.lastSeen)) : null;
-  const rows = [["Bağlantı durumu", on ? "🟢 Çevrimiçi" : "🔴 Çevrimdışı"], ["Son veri", age == null ? "--" : age < 90 ? age + " sn önce" : Math.round(age / 60) + " dk önce"], ["İç sıcaklık", s.temp == null ? "--" : fmt(s.temp) + " °C"], ["Nem", s.hum == null ? "--" : "%" + fmt(s.hum, 0)], ["Isıtma", s.heating ? "Çalışıyor" : "Bekliyor"], ["Boş ev modu", !s.awayEnabled ? "Kapalı" : s.away ? "Aktif (ev boş)" : "Açık"], ["Wi-Fi sinyali", s.rssi == null ? "--" : s.rssi + " dBm"], ["Çalışma süresi", s.uptime == null ? "--" : s.uptime < 3600 ? Math.floor(s.uptime / 60) + " dk" : s.uptime < 172800 ? Math.floor(s.uptime / 3600) + " sa" : Math.floor(s.uptime / 86400) + " gün"], ["Bugün kombi çalışma", s.health?.runMin == null ? "--" : Math.floor(s.health.runMin / 60) + " sa " + (s.health.runMin % 60) + " dk"], ["Bugün röle çevrimi", s.health?.cycles ?? "--"], ["Isınma hızı", s.health?.rate == null ? "--" : fmt(s.health.rate, 1) + " °C/saat"], ["Kombi durumu", s.noRise ? "⚠ Isıtıyor ama ısınmıyor" : "Normal"], ["Yazılım", s.fw || "--"], ["Son hareket", !s.lastMotion ? "--" : (() => { const m = Math.max(0, Math.round((Date.now() / 1000 - s.lastMotion) / 60)); return m < 1 ? "Az önce" : m < 90 ? m + " dk önce" : Math.round(m / 60) + " sa önce"; })()]];
+  const on = online(), age = s.lastSeen ? Math.max(0, Math.round(ageMs() / 1000)) : null;
+  const rows = [["Bağlantı durumu", on ? "🟢 Çevrimiçi" : "🔴 Çevrimdışı"], ["Son veri", age == null ? "--" : age < 90 ? age + " sn önce" : Math.round(age / 60) + " dk önce"], ["Oda ünitesi", s.sensor ? "Bağlı" : "⚠ Veri gelmiyor"], ["İç sıcaklık", s.temp == null ? "--" : fmt(s.temp) + " °C"], ["Nem", s.hum == null ? "--" : "%" + fmt(s.hum, 0)], ["Isıtma", s.heating ? "Çalışıyor" : "Bekliyor"], ["Boş ev modu", !s.awayEnabled ? "Kapalı" : s.away ? "Aktif (ev boş)" : "Açık"], ["Wi-Fi sinyali", s.rssi == null ? "--" : s.rssi + " dBm"], ["Çalışma süresi", s.uptime == null ? "--" : s.uptime < 3600 ? Math.floor(s.uptime / 60) + " dk" : s.uptime < 172800 ? Math.floor(s.uptime / 3600) + " sa" : Math.floor(s.uptime / 86400) + " gün"], ["Bugün kombi çalışma", s.health?.runMin == null ? "--" : Math.floor(s.health.runMin / 60) + " sa " + (s.health.runMin % 60) + " dk"], ["Bugün röle çevrimi", s.health?.cycles ?? "--"], ["Isınma hızı", s.health?.rate == null ? "--" : fmt(s.health.rate, 1) + " °C/saat"], ["Kombi durumu", s.noRise ? "⚠ Isıtıyor ama ısınmıyor" : "Normal"], ["Yazılım", esc(s.fw || "--")], ["Son hareket", !s.lastMotion ? "--" : (() => { const m = Math.max(0, Math.round((Date.now() / 1000 - s.lastMotion) / 60)); return m < 1 ? "Az önce" : m < 90 ? m + " dk önce" : Math.round(m / 60) + " sa önce"; })()]];
   $("devInfo").innerHTML = rows.map(([a, b]) => `<div class="row"><span>${a}</span><b>${b}</b></div>`).join("");
 }
 
@@ -763,11 +862,11 @@ async function report() {
   $("rl").textContent = (ro ? ro + " dönem önce · " : "") + ["Son 24 saat", "Son 7 gün", "Son 30 gün"][rr];
   let rows = [], outs = [], pouts = [], prev = [];
   try {
-    const sn = await get(query(ref(db, "termofer/history"), orderByKey(), startAt(key(from / 600000 | 0)), endAt(key(end / 600000 | 0))));
+    const sn = await get(query(dref("gecmis"), orderByKey(), startAt(key(from / 600000 | 0)), endAt(key(end / 600000 | 0))));
     sn.forEach(c => { rows.push({ ts: +c.key * 600000, ...c.val() }); });
   } catch (e) { $("rnote").textContent = "Kayıtlar okunamadı: " + e.code; }
   try {
-    const sp = await get(query(ref(db, "termofer/history"), orderByKey(), startAt(key((from - span) / 600000 | 0)), endAt(key(from / 600000 | 0))));
+    const sp = await get(query(dref("gecmis"), orderByKey(), startAt(key((from - span) / 600000 | 0)), endAt(key(from / 600000 | 0))));
     sp.forEach(c => { prev.push({ ts: +c.key * 600000, ...c.val() }); });
   } catch {}
   const { lat, lon } = cfg.home;
@@ -789,7 +888,7 @@ async function report() {
   $("rstat").innerHTML = card("🏠", "İç Mekan", avg(T), "°C", T) + card("☀", "Dış Ortam", avg(O), "°C", O) + card("💧", "Nem", avg(H), "%", H) + kombi + gaz + tl + kiyas;
   $("chart").innerHTML = chart(rows, outs, from, end);
   $("rnote").textContent = lat == null ? "Dış sıcaklık için Ev Ayarları'ndan konumu seç. " : "";
-  $("rnote").textContent += "Kayıtlar uygulama açıkken 10 dakikada bir alınır.";
+  $("rnote").textContent += "Kayıtları cihaz 10 dakikada bir tutar; son 90 gün saklanır.";
 }
 function chart(rows, outs, from, end) {
   const W = 320, H = 170, p = 28, a = rows.map(r => r.t), b = outs.map(o => o.v), all = [...a, ...b, ...rows.map(r => r.g).filter(v => v != null)];

@@ -1,2 +1,5 @@
 secrets.h
 *.local
+
+test/node_modules/
+build/

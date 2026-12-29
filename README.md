@@ -1,30 +1,52 @@
 # Termofer
-https://xfranerx53.github.io/Termofer/
+Uygulama: https://xfranerx53.github.io/Termofer/ · Karta yazılım yükleme: https://xfranerx53.github.io/Termofer/kurulum/
 
-Akıllı termostat: oda içi **verici** (ESP32), kombi yanı **alıcı** (ESP32 + röle) ve telefon uygulaması (PWA, Firebase).
+Akıllı termostat: oda içi **verici** (ESP32 + ekran), kombi yanı **alıcı** (ESP32 + röle) ve telefon uygulaması (PWA, Firebase). Çok kullanıcılıdır: her ev sadece kendi cihazını görür.
 
 ## Donanım
-- **Verici:** ESP32, DHT22 (GPIO4), OLED SSD1306 (SDA21/SCL22), tuşlar +/−/aç-kapa (GPIO32/33/25, diğer uç GND), PIR HC-SR501 OUT (GPIO27).
-- **Alıcı:** ESP32, röle (GPIO26, LOW'da çalışır).
+- **Verici:** ESP32, DHT22 (GPIO4), OLED SSD1306 (SDA21/SCL22), 433 MHz alıcı DATA (GPIO13, 3V3). İsteğe bağlı: tuşlar +/−/aç-kapa (GPIO32/33/25, diğer uç GND), PIR OUT (GPIO27).
+- **Alıcı:** ESP32, röle (GPIO26, LOW'da çalışır), VIN 5V, kombi rölenin COM/NO uçlarında.
 
-## Alıcı kurulumu
-1. `alici/secrets.h.example` dosyasını aynı klasörde `secrets.h` olarak kopyala.
-2. İçindeki `DB_SECRET` değerini doldur. `secrets.h` GitHub'a yüklenmez (`.gitignore`).
-3. `alici.ino` yükle. Wi-Fi yoksa "Termostat-Kurulum" ağı açılır; telefondan ağı seç.
+## Kurulum (son kullanıcı)
+1. `kurulum/` sayfasından iki karta yazılım yüklenir (Chrome/Edge, USB kablo). Arduino gerekmez, gizli anahtar gerekmez.
+2. İki kart açılınca birbirini kendisi bulur ve hatırlar.
+3. Alıcı Wi-Fi bilmiyorsa `Termofer-Kurulum-XXXX` ağını açar; telefondan ağa girip evin Wi-Fi'si seçilir.
+4. Verici ekranında 8 haneli kod çıkar; uygulamada **Cihaz Ekle** sayfasına yazılır.
 
-## Boş Ev Modu
-Verici PIR ile hareketi alıcıya iletir. Ayarlar → Boş Ev Modu'nda süre ve hedef sıcaklık seçilir. Süre boyunca hareket yoksa hedef düşer; hareket veya elle değişiklikle eski değere döner.
+Alıcının BOOT tuşu: kısa basış = 2 dk yeni verici tanıtma, 5 sn = Wi-Fi sil, 15 sn = fabrika ayarı (buluttaki kullanıcılar ve kayıtlar da silinir). Vericinin BOOT tuşu 5 sn = alıcıyı unut.
 
-## Alıcının kendi başına yaptıkları (uygulama kapalıyken de)
-- **Haftalık program:** Uygulama programı `thermostat/sched` altına yansıtır, alıcı saate (UTC+3) göre hedefi uygular.
-- **Geçmiş kaydı:** 10 dakikada bir `termofer/history` altına yazar.
-- **Don koruması:** Oda 5 °C altına inerse kapalı olsa bile kombi çalışır (6 °C'de durur).
-- **Pencere açık algılama (isteğe bağlı):** 5 dakikada 1 °C düşüş → ısıtma 20 dk durur. Ayarlar → Koruma ve Maliyet.
+## Veri yapısı (Realtime Database)
+| Yol | Yazan | İçerik |
+|---|---|---|
+| `cihazlar/{cihaz}/durum` | cihaz | sıcaklık, etkin hedef, mod, uyarılar, `n` (uygulanan son komut) |
+| `cihazlar/{cihaz}/gecmis/{10 dk'lık dilim}` | cihaz | son 90 gün |
+| `cihazlar/{cihaz}/komut/hedef` | uygulama | `t` hedef, `m` mod, `n` komut numarası, `z` sunucu saati |
+| `cihazlar/{cihaz}/komut/ayar` | uygulama | program, sıcaklıklar, artırma, tatil, boş ev, kalibrasyon |
+| `cihazlar/{cihaz}/ayar` | uygulama | ev adı, konum, gaz fiyatı |
+| `uyeler/{cihaz}/{kullanıcı}` | uygulama | `sahip` ya da `uye` |
+| `eslesme/{kod}` | cihaz / sahip | 15 dk geçerli, tek kullanımlık kod |
+| `kullanicilar/{kullanıcı}/cihazlar` | uygulama | kullanıcının cihaz listesi |
 
-## Firebase kuralları
-`firebase-rules.json` önerilen kuralları içerir (sadece giriş yapmış kullanıcı okur/yazar). Alıcı database secret ile, Google Home köprüsü servis hesabıyla bağlandığı için bu kurallardan etkilenmez.
-Ek olarak Authentication → Settings'te kullanıcı kaydı (sign-up) kapatılmalıdır.
+- Her alıcı ilk açılışta kendi Firebase hesabını açar (`...@cihaz.example.com`); parolası sadece kartın hafızasındadır. Ortak veritabanı anahtarı yoktur.
+- Komutlar canlı akışla (SSE) gelir. Akış kurulamazsa 5 saniyede bir sorulur.
+- Her veri yolunun tek yazanı vardır; bu yüzden uygulama ile kumanda birbirini ezmez.
+- Ücretsiz Firebase planında aynı anda en fazla 100 bağlantı olur (her açık cihaz ve her açık uygulama birer bağlantı).
 
-## Notlar
-- `TxPacket` yapısı `verici.ino` ve `alici.ino`'da birebir aynı olmalı.
-- Firebase anahtarlarını koda/depoya yazma.
+## Firebase ayarı
+1. Realtime Database → Rules: `firebase-rules.json` içeriği yayınlanır. **Önce bu.**
+2. Authentication → Sign-in method → Email/Password açılır; yeni kullanıcı kaydı **açık** kalmalıdır (müşteriler ve cihazlar hesap açar).
+
+Google Cloud'da web anahtarına "HTTP yönlendiren" (web sitesi) kısıtı KONMAMALIDIR: cihazlar da aynı anahtarı kullanır.
+
+## Dosyalar
+`alici/mantik.h` kombi kontrol mantığı · `alici/bulut.h` internet görevi · `protokol.h` telsiz paketleri (iki klasörde birebir aynı olmalı) · `kurulum/` yükleme sayfası ve derlenmiş yazılımlar · `test/` otomatik testler
+
+## Testler
+```
+g++ -std=c++17 -Ialici test/mantik.test.cpp -o /tmp/m && /tmp/m
+cd test && npm i && node kurallar.test.js
+bash derle-sim.sh && node cihaz.test.js && node uygulama.test.js
+```
+Son iki test gerçek cihaz yazılımını bilgisayarda çalıştırır; sahte Firebase gerçek güvenlik kurallarını uygular.
+
+Yazılımı elle derlemek için: Arduino-ESP32 3.3.x, ArduinoJson 7, bölüm şeması **Minimal SPIFFS (1.9MB APP with OTA)**.

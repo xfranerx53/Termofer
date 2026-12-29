@@ -1,0 +1,6 @@
+{
+  "name": "termofer-test",
+  "private": true,
+  "scripts": { "kurallar": "node kurallar.test.js", "uygulama": "node uygulama.test.js" },
+  "devDependencies": { "targaryen": "3.1.0" }
+}

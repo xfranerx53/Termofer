@@ -1,6 +1,8 @@
-// ===== AKILLI TERMOSTAT - VERICI (oda ici) =====
-// DHT22 + OLED + 3 tus (+ / - / ac-kapa) + PIR hareket sensoru (HC-SR501), ESP-NOW ile aliciya baglanir.
-// Arduino-ESP32 core 3.x, kutuphaneler: DHT sensor library, Adafruit SSD1306, Adafruit GFX
+// ===== TERMOFER - VERICI (oda ici) =====
+// DHT22 + OLED + 3 tus (+ / - / ac-kapa) + PIR hareket sensoru (HC-SR501) + 433 MHz kumanda, ESP-NOW ile aliciya baglanir.
+// Alici adresi koda YAZILMAZ: ilk acilista yakindaki tanitilmamis alici ile otomatik eslesir ve hatirlar.
+// Karttaki BOOT tusu 5 sn basili tutulursa alici unutulur (baska aliciyla eslestirmek icin).
+// Arduino-ESP32 core 3.x, kutuphaneler: DHT sensor library, Adafruit SSD1306, Adafruit GFX, rc-switch
 
 #include <WiFi.h>
 #include <esp_now.h>
@@ -11,10 +13,10 @@
 #include <DHT.h>
 #include <RCSwitch.h>     // Kutuphane Yoneticisi: "rc-switch" (sui77)
 #include <Preferences.h>
+#include "protokol.h"
 
-// !!! ALICI ESP32'nin MAC adresini yaz (alici acilista Serial'e yazdirir)
-uint8_t aliciMac[] = {0x88, 0xF1, 0x55, 0x32, 0x03, 0x70};  // 88:f1:55:32:03:70
-
+#define FW_VERSION "2.0"
+#define ESLES_PIN 0    // karttaki BOOT tusu
 #define DHT_PIN   4
 #define BTN_UP    32   // tus diger ucu GND'ye
 #define BTN_DOWN  33
@@ -36,15 +38,17 @@ uint8_t aliciMac[] = {0x88, 0xF1, 0x55, 0x32, 0x03, 0x70};  // 88:f1:55:32:03:70
 DHT dht(DHT_PIN, DHT22);
 Adafruit_SSD1306 oled(128, 64, &Wire, -1);
 
-// DIKKAT: TxPacket alicidaki (alici.ino) ile BIREBIR ayni olmali
-typedef struct { float temp; float hum; float target; uint8_t power; uint8_t changed; uint8_t motion; } TxPacket;
-typedef struct { float target; uint8_t power; uint8_t heating; int8_t calib; } RxPacket;   // calib: sensor ofseti, 0.1 C birimi
+uint8_t aliciMac[6]; bool aliciVar = false;      // eslesilen alici (kalici saklanir)
+const uint8_t HERKES[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+Preferences agPrefs;
 
-TxPacket tx = {NAN, NAN, 21.0, 1, 0, 0};
+struct { float target = 21.0f; uint8_t power = 1, changed = 0; uint16_t sira = 0; bool hedefDegisti = false; } tx;
 bool motionPending = false, pirWas = false;
-RxPacket rx;
-volatile bool rxFlag = false;
+DurumPaketi rx = {};
+volatile bool rxFlag = false, eslesFlag = false;
 volatile unsigned long lastReply = 0;
+uint8_t eslesMac[6];
+uint8_t bulutDurum = BULUT_YOK; char kod[9] = "";   // alicinin internet durumu ve uygulamaya girilecek eslestirme kodu
 
 float temp = NAN, hum = NAN;
 int8_t calibTenth = 0;   // uygulamadan gelen DHT22 kalibrasyonu (kalici saklanir)
@@ -63,27 +67,31 @@ unsigned long rfCode[4] = {0, 0, 0, 0}, rfKeyT[4] = {0, 0, 0, 0}, rfLastVal = 0,
 uint8_t rfCnt = 0; int learnStep = -1;   // -1: normal, 0..3: o tusu ogreniyor
 #endif
 
-bool isLinked() { return millis() - lastReply < 20000 && lastReply != 0; }
+bool isLinked() { return aliciVar && lastReply != 0 && millis() - lastReply < 10000; }   // alici 2 sn'de bir cevap verir
 
-#if ESP_ARDUINO_VERSION_MAJOR >= 3
 void onRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
-#else
-void onRecv(const uint8_t *mac, const uint8_t *data, int len) {
-#endif
-  if (len == sizeof(RxPacket)) {
-    memcpy(&rx, data, len);
+  uint8_t t = paketTipi(data, len);
+  if (t == TIP_ESLES_KABUL && !aliciVar) { memcpy(eslesMac, info->src_addr, 6); eslesFlag = true; }
+  if (t == TIP_DURUM && aliciVar && !memcmp(info->src_addr, aliciMac, 6)) {
+    memcpy(&rx, data, sizeof(rx));
     lastReply = millis();
     rxFlag = true;
   }
 }
 
+bool esEkle(const uint8_t *mac) {
+  if (esp_now_is_peer_exist(mac)) return true;
+  esp_now_peer_info_t p = {}; memcpy(p.peer_addr, mac, 6); p.channel = 0; p.ifidx = WIFI_IF_STA; p.encrypt = false;   // kanal 0 = mevcut kanal
+  return esp_now_add_peer(&p) == ESP_OK;
+}
+
 void sendNow() {
-  tx.temp = temp;
-  tx.hum = hum;
-  tx.motion = motionPending ? 1 : 0;
-  esp_now_send(aliciMac, (uint8_t *)&tx, sizeof(tx));
-  motionPending = false;   // PIR hala HIGH ise loop() tekrar isaretler
   lastSend = millis();
+  if (!aliciVar) { EslesPaketi e = {baslik(TIP_ESLES_ISTE)}; esp_now_send(HERKES, (uint8_t *)&e, sizeof(e)); return; }
+  VeriPaketi p; p.b = baslik(TIP_VERI);
+  p.temp = temp; p.hum = hum; p.target = tx.hedefDegisti ? tx.target : NAN; p.power = tx.power; p.changed = tx.changed; p.sira = tx.sira; p.motion = motionPending ? 1 : 0;
+  esp_now_send(aliciMac, (uint8_t *)&p, sizeof(p));
+  motionPending = false;   // PIR hala HIGH ise loop() tekrar isaretler
 }
 
 // PIR: hareket varken isaretle, ilk algilamada paketi hemen gonder (en fazla saniyede 1)
@@ -118,7 +126,10 @@ void applyButton(int i) {
   if (i == 0) tx.target = min(TEMP_MAX, tx.target + TEMP_STEP);
   if (i == 1) tx.target = max(TEMP_MIN, tx.target - TEMP_STEP);
   if (i == 2) tx.power = !tx.power;
-  tx.changed = 1;
+  if (i == 3) { tx.target = RF_D_TEMP; tx.power = 1; }
+  if (!tx.changed) tx.hedefDegisti = false;            // onceki degisiklik onaylandi: yeni degisiklik basliyor
+  if (i != 2) tx.hedefDegisti = true;
+  tx.changed = 1; tx.sira = (uint16_t)(esp_random() | 1);
   lastPress = millis();
   sendNow();
 }
@@ -159,8 +170,7 @@ void handleRf() {
     if (now - rfKeyT[k] < (k < 2 ? 300UL : 700UL)) return;   // A/B basili tutunca hizli, C/D tek tek
     rfKeyT[k] = now;
     Serial.printf("Kumanda %c\n", 'A' + k);
-    if (k < 3) applyButton(k);
-    else { tx.target = RF_D_TEMP; tx.power = 1; tx.changed = 1; lastPress = millis(); sendNow(); }
+    applyButton(k);
     return;
   }
 }
@@ -211,9 +221,17 @@ void draw() {
     oled.display(); return;
   }
 #endif
+  if (isLinked() && kod[0] && millis() % 9000 < 6000) {      // cihaz henuz kimseye ait degil: kodu goster (arada sicaklik ekrani)
+    oled.setTextSize(1); oled.setCursor(0, 0); oled.print("UYGULAMADA CIHAZ EKLE");
+    oled.setTextSize(3); oled.setCursor(28, 13); oled.printf("%.4s", kod);
+    oled.setCursor(28, 40); oled.printf("%.4s", kod + 4);
+    oled.display(); return;
+  }
   oled.setTextSize(1);
   oled.setCursor(0, 0);
-  oled.print(isLinked() ? "BAGLI" : "BAGLANTI YOK"); oled.printf(" K%d", channel);
+  if (!aliciVar) oled.print("ALICI ARANIYOR");
+  else if (!isLinked()) oled.print("BAGLANTI YOK");
+  else oled.print(bulutDurum == BULUT_VAR ? "BAGLI" : bulutDurum == BULUT_WIFI_KURULUM ? "WIFI KUR" : "NET YOK");   // NET YOK: kombi kontrolu calisir, sadece telefon erisemez
 #if PIR_ENABLED
   if (pirWas) { oled.setCursor(66, 0); oled.print("*"); }   // hareket algilaniyor
 #endif
@@ -231,6 +249,11 @@ void draw() {
 
 void setup() {
   Serial.begin(115200);
+  Serial.printf("\nTERMOFER verici v%s\n", FW_VERSION);
+  pinMode(ESLES_PIN, INPUT_PULLUP);
+  agPrefs.begin("alici", false);
+  if (agPrefs.getBytesLength("mac") == 6) { agPrefs.getBytes("mac", aliciMac, 6); aliciVar = true; }
+  channel = constrain(agPrefs.getUChar("kanal", 1), 1, 13);   // son bilinen kanaldan basla: acilista tarama beklenmesin
   initButtons();
   calPrefs.begin("cal", false); calibTenth = calPrefs.getChar("c", 0);
 #if RF_ENABLED
@@ -244,20 +267,27 @@ void setup() {
   oled.begin(SSD1306_SWITCHCAPVCC, 0x3C);
 
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);      // radyo uyumasin: alicinin cevaplari kacmasin
   WiFi.disconnect();
   setChannel(channel);
 
   if (esp_now_init() != ESP_OK) { Serial.println("ESP-NOW hata"); ESP.restart(); }
   esp_now_register_recv_cb(onRecv);
 
-  esp_now_peer_info_t peer = {};
-  memcpy(peer.peer_addr, aliciMac, 6);
-  peer.channel = 0;      // mevcut kanal
-  peer.encrypt = false;
-  esp_now_add_peer(&peer);
+  esEkle(HERKES);
+  if (aliciVar) esEkle(aliciMac); else Serial.println("Alici tanimli degil: yakindaki yeni alici aranacak");
+}
+
+// BOOT tusu 5 sn: aliciyi unut (islem tus birakilinca yapilir)
+void eslesTusu() {
+  static unsigned long bas = 0;
+  if (digitalRead(ESLES_PIN) == LOW) { if (!bas) bas = millis() | 1; return; }
+  if (bas && millis() - bas > 5000) { Serial.println("Alici unutuldu, yeniden aranacak"); agPrefs.clear(); delay(200); ESP.restart(); }
+  bas = 0;
 }
 
 void loop() {
+  eslesTusu();
   handleButtons();
   handlePir();
 #if RF_ENABLED
@@ -278,8 +308,8 @@ void loop() {
   if (isLinked() != wasLinked) { wasLinked = isLinked(); Serial.printf(">>> BAGLANTI %s (kanal %d)\n", wasLinked ? "KURULDU" : "KOPTU", channel); }
   if (millis() - lastDiag > 5000) {
     lastDiag = millis();
-    Serial.printf("[durum] kanal=%d %s sonCevap=%lu ms once hedef=%.1f\n", channel, isLinked() ? "BAGLI" : "BAGLANTI-YOK",
-                  lastReply ? millis() - lastReply : 0UL, tx.target);
+    Serial.printf("[durum] kanal=%d %s sonCevap=%lu ms once oda=%.1f hedef=%.1f\n", channel, !aliciVar ? "ALICI-ARANIYOR" : isLinked() ? "BAGLI" : "BAGLANTI-YOK",
+                  lastReply ? millis() - lastReply : 0UL, temp, tx.target);
   }
 
   // Sicaklik oku
@@ -289,31 +319,41 @@ void loop() {
     if (!isnan(t)) { temp = t + TEMP_OFFSET + calibTenth / 10.0f; hum = h; }
   }
 
+  // Yeni alici eslesmeyi kabul etti
+  if (eslesFlag) {
+    eslesFlag = false;
+    memcpy(aliciMac, eslesMac, 6); aliciVar = esEkle(aliciMac); agPrefs.putBytes("mac", aliciMac, 6);
+    Serial.printf("Alici ile eslesti: %02X:%02X:%02X:%02X:%02X:%02X\n", aliciMac[0], aliciMac[1], aliciMac[2], aliciMac[3], aliciMac[4], aliciMac[5]);
+    sendNow();
+  }
+
   // Aliciden cevap geldi
   if (rxFlag) {
     rxFlag = false;
-    RxPacket r = rx;
-    heating = r.heating;
+    DurumPaketi r = rx;
+    heating = r.heating; bulutDurum = r.bulut; memcpy(kod, r.kod, 8); kod[8] = 0;
+    static uint8_t kayitliKanal = 0;
+    if (kayitliKanal != channel) { kayitliKanal = channel; if (agPrefs.getUChar("kanal", 0) != channel) agPrefs.putUChar("kanal", channel); }
     if (r.calib != -128 && r.calib != calibTenth) {   // uygulamadan yeni kalibrasyon geldi: uygula ve sakla
       calibTenth = r.calib; calPrefs.putChar("c", calibTenth);
       if (!isnan(temp)) lastRead = 0;   // hemen yeniden olc
       Serial.printf("Kalibrasyon ofseti: %.1f C\n", calibTenth / 10.0f);
     }
     if (tx.changed) {
-      // Tusla yaptigim degisiklik beklemede: alici AYNI degeri geri dondurene kadar onun degerini KABUL ETME
-      if (fabsf(r.target - tx.target) < 0.01f && r.power == tx.power) tx.changed = 0;
+      if (r.onay == tx.sira) tx.changed = 0;   // alici degisikligi uyguladi; o zamana kadar onun degerini KABUL ETME
     } else if (millis() - lastPress > 1500) {
       tx.target = r.target;   // uygulamadan gelen degisiklik
       tx.power = r.power;
     }
   }
 
-  // Baglanti yoksa kanal tara (alici router kanalinda calisir), varsa 2 sn'de bir gonder
+  // Baglanti yoksa kanal tara (alici modemin kanalinda calisir; 13 kanal ~6 sn), varsa 2 sn'de bir gonder
   if (!isLinked()) {
-    if (millis() - lastScan > 1500) { lastScan = millis(); channel = channel % 13 + 1; setChannel(channel); }
-    if (millis() - lastSend > 300) sendNow();
-  } else if (millis() - lastSend > (tx.changed ? 250 : 2000)) {   // bekleyen degisiklik onaylanana kadar 250 ms'de bir tekrar gonder
-    sendNow();
+    if (millis() - lastScan > 450) { lastScan = millis(); channel = channel % 13 + 1; setChannel(channel); }
+    if (millis() - lastSend > 140) sendNow();
+  } else {
+    lastScan = millis();
+    if (millis() - lastSend > (tx.changed ? 250 : 2000)) sendNow();   // bekleyen degisiklik onaylanana kadar 250 ms'de bir tekrar gonder
   }
 
   if (millis() - lastDraw > 200) { lastDraw = millis(); draw(); }

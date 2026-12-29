@@ -1,393 +1,169 @@
-// ===== AKILLI TERMOSTAT - ALICI (kombi yanı) =====
-// WiFi + Firebase Realtime Database (REST) + ESP-NOW + role
-// Arduino-ESP32 core 3.x, kutuphane: ArduinoJson v7
+// ===== TERMOFER - ALICI (kombi yani) =====
+// Verici ile ESP-NOW, internetle Firebase (bulut.h), kombi ile role. Kontrol mantigi: mantik.h
+// Arduino-ESP32 core 3.x, kutuphane: ArduinoJson v7. Bolum semasi: "Minimal SPIFFS (1.9MB APP with OTA)"
 
 #include <WiFi.h>
-#include <WiFiClientSecure.h>
-#include <HTTPClient.h>
-#include <ArduinoJson.h>
 #include <esp_now.h>
 #include <time.h>
 #include <WebServer.h>
 #include <DNSServer.h>
 #include <Preferences.h>
+#include "mantik.h"
+#include "protokol.h"
+#include "bulut.h"
 
-// DB_URL ve DB_SECRET "secrets.h" dosyasindan gelir (GitHub'a YUKLENMEZ, .gitignore'da).
-// Kurulum: secrets.h.example dosyasini secrets.h olarak kopyala, icindeki degerleri doldur.
-#include "secrets.h"
-
+#define FW_VERSION       "2.0"
 #define RELAY_PIN        26
 #define RELAY_ACTIVE_LOW true   // optokuplorlu role modulleri genelde LOW'da calisir
-#define HYST             0.3    // histerezis (C)
-#define DATA_TIMEOUT_MS  120000 // verici 2 dk susarsa kombi guvenlik icin kapanir
-#define FW_VERSION       "1.4"
-#define FROST_TEMP       5.0f   // DON KORUMASI: oda bu degerin altina inerse kapali olsa bile kombi calisir
-#define FROST_HYST       1.0f
-#define WINDOW_DROP      1.0f   // PENCERE ACIK: 5 dk'da bu kadar dusus (uygulamadan acilirsa)
-#define WINDOW_PAUSE_MS  1200000UL  // pencere algilaninca isitma 20 dk durur
-#define TZ_OFFSET_S      (3 * 3600)  // Turkiye UTC+3 (yaz saati yok)
+#define RESET_PIN        0      // karttaki BOOT tusu: kisa bas = yeni verici tanit, 5 sn = Wi-Fi sil, 15 sn = fabrika ayari
+#define LED_PIN          2
+#define ESLES_SURE_MS    120000UL
 
-// DIKKAT: TxPacket vericideki (verici.ino) ile BIREBIR ayni olmali
-typedef struct { float temp; float hum; float target; uint8_t power; uint8_t changed; uint8_t motion; } TxPacket;
-typedef struct { float target; uint8_t power; uint8_t heating; int8_t calib; } RxPacket;   // calib: sensor ofseti, 0.1 C birimi
+struct Gelen { uint8_t mac[6]; uint8_t tip; uint8_t veri[40]; };   // Arduino on-tanimlari icin en ustte
+enum WifiState { WST_CONNECTING, WST_CONNECTED, WST_PORTAL };
 
-TxPacket inBuf;
-static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
-volatile bool rxFlag = false;
-uint8_t txMac[6];
-bool peerAdded = false;
-unsigned long lastRxMs = 0;
-int8_t calibTenth = -128;   // -128 = henuz Firebase'den okunmadi (verici bu degeri yok sayar). DHT22 kalibrasyon ofseti (uygulamadan), vericiye aktarilir
+Termostat T;
+Preferences prefs, durumKasa;     // "wifi": ag bilgisi   "durum": hedef, mod, ayarlar, verici adresi
+uint32_t sonN = 0;                // uygulanan son komutun numarasi
+String ayarMetin;                 // en son uygulanan ayarlar (JSON)
+int8_t kalib = -128;              // vericiye giden sensor ofseti (-128 = henuz bilinmiyor)
+uint32_t sonHareketEp = 0, sonPaket = 0;
+uint16_t sonSira = 0;              // vericiden uygulanan son degisikligin numarasi
 
-float temp = NAN, hum = NAN, target = 21.0;
-bool power = true, heating = false, dirty = false;
+uint32_t epoch() { time_t t = time(nullptr); return t > 1700000000 ? (uint32_t)t : 0; }
 
-// Evde kimse yok modu (ayarlar uygulamadan gelir)
-bool awayEnabled = false, away = false, firstPoll = true;
-int awayMinutes = 180;
-float awayTemp = 17.0f, savedTarget = 21.0f;
-unsigned long lastMotionMs = 0;
-uint32_t lastMotionEpoch = 0;
-unsigned long lastData = 0, lastCycle = 0, lastPush = 0;
+// ================= Verici haberlesmesi (ESP-NOW) =================
+QueueHandle_t kuyruk;
+uint8_t vericiMac[6]; bool vericiVar = false;
+uint32_t eslesBas = 0; bool eslesAcik = false;
 
-// Don korumasi / pencere algilama
-bool frost = false, windowDetect = false, windowOpen = false;
-float tHist[6]; uint8_t tHistN = 0;
-unsigned long lastSample = 0, windowSince = 0;
-
-// Haftalik program (uygulama "thermostat/sched" olarak yansitir; uygulama kapaliyken de calisir)
-String schedMode = "manual", schedProg = "tasarruf";
-float schedTemps[3] = {22.0f, 20.0f, 18.0f};   // ev, uyku, disari
-bool schedValid = false, needModePush = false;
-uint32_t progAt = 0, lastBucket = 0;
-unsigned long lastProg = 0;
-
-// Kombi sagligi + ogrenen on isitma + gecici artirma (boost) + tatil modu
-unsigned long heatStartMs = 0; float heatStartTemp = NAN;
-bool noRise = false, preheat = false;
-uint32_t heatSecToday = 0, cyclesToday = 0; int healthDay = -1;
-float heatRate = 1.5f;                     // oda isinma hizi C/saat (isitirken olculur, ogrenilir)
-uint32_t boostUntil = 0, boostSeen = 0, holFrom = 0, holTo = 0;
-float boostTemp = 24.0f, holTemp = 15.0f, boostPrev = 21.0f, holPrev = 21.0f;
-bool boostActive = false, holActive = false;
-
-// Ozel program (uygulamada cizilir): "saat:mod,saat:mod" ornek "0:1,7.5:2,18:0"  (mod 0=ev 1=uyku 2=disari)
-struct CSeg { float h; uint8_t m; };
-CSeg cWd[8], cWe[8]; int cWdN = 0, cWeN = 0;
-int parseSegs(const char *s, CSeg *out) {
-  int n = 0;
-  while (s && *s && n < 8) {
-    char *e; float h = strtof(s, &e);
-    if (e == s || *e != ':') break;
-    out[n].h = h; out[n].m = (uint8_t)constrain(atoi(e + 1), 0, 2); n++;
-    const char *c = strchr(e, ','); if (!c) break;
-    s = c + 1;
-  }
-  return n;
-}
-
-#if ESP_ARDUINO_VERSION_MAJOR >= 3
 void onRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
-  const uint8_t *mac = info->src_addr;
-#else
-void onRecv(const uint8_t *mac, const uint8_t *data, int len) {
-#endif
-  if (len == sizeof(TxPacket)) {          // en son paket her zaman kazanir
-    portENTER_CRITICAL(&mux);
-    memcpy(&inBuf, data, len);
-    memcpy(txMac, mac, 6);
-    rxFlag = true;
-    portEXIT_CRITICAL(&mux);
-    if (peerAdded) {   // hemen cevap ver: loop() HTTPS isiyle mesgulken verici "baglanti yok" demesin
-      RxPacket r = {target, (uint8_t)power, (uint8_t)heating, calibTenth};
-      esp_now_send(mac, (uint8_t *)&r, sizeof(r));
+  Gelen g; g.tip = paketTipi(data, len);
+  if (!g.tip || len > (int)sizeof(g.veri)) return;
+  memcpy(g.mac, info->src_addr, 6); memcpy(g.veri, data, len);
+  xQueueSend(kuyruk, &g, 0);
+}
+bool esEkle(const uint8_t *mac) {
+  if (esp_now_is_peer_exist(mac)) return true;
+  esp_now_peer_info_t p = {}; memcpy(p.peer_addr, mac, 6); p.channel = 0; p.ifidx = WIFI_IF_STA; p.encrypt = false;
+  return esp_now_add_peer(&p) == ESP_OK;
+}
+
+WifiState wifiState = WST_CONNECTING;
+
+void vericiyeYaz() {
+  if (!vericiVar) return;
+  DurumPaketi p = {}; p.b = baslik(TIP_DURUM);
+  p.target = T.etkinHedef(); p.power = T.acik(); p.heating = T.heating; p.calib = kalib; p.onay = sonSira;
+  p.bulut = wifiState == WST_PORTAL ? BULUT_WIFI_KURULUM : bulut::bagli ? BULUT_VAR : BULUT_YOK;
+  { bulut::Kilit _; memcpy(p.kod, bulut::kod, sizeof(p.kod)); }
+  esp_now_send(vericiMac, (uint8_t *)&p, sizeof(p));
+}
+
+void vericiPaketi(const Gelen &g) {
+  uint32_t ms = millis();
+  if (g.tip == TIP_ESLES_ISTE) {          // yeni verici: henuz verici yoksa ya da BOOT tusuyla izin verildiyse kabul et
+    bool ayni = vericiVar && !memcmp(g.mac, vericiMac, 6);
+    if (vericiVar && !ayni && !eslesAcik) return;
+    if (!ayni) {
+      if (vericiVar) esp_now_del_peer(vericiMac);
+      memcpy(vericiMac, g.mac, 6); vericiVar = true; eslesAcik = false; durumKasa.putBytes("verici", vericiMac, 6);
+      Serial.printf("Verici eslesti: %02X:%02X:%02X:%02X:%02X:%02X\n", g.mac[0], g.mac[1], g.mac[2], g.mac[3], g.mac[4], g.mac[5]);
     }
+    esEkle(vericiMac); EslesPaketi k = {baslik(TIP_ESLES_KABUL)}; esp_now_send(vericiMac, (uint8_t *)&k, sizeof(k));
+    return;
   }
+  if (g.tip != TIP_VERI || !vericiVar || memcmp(g.mac, vericiMac, 6)) return;   // sadece kendi vericimiz (komsununki degil)
+  VeriPaketi v; memcpy(&v, g.veri, sizeof(v)); sonPaket = ms;
+  T.olcum(v.temp, v.hum, ms);
+  if (v.motion) { T.hareket(ms); sonHareketEp = epoch(); }
+  if (v.changed && v.sira != sonSira) {   // ayni degisiklik onay gelene kadar tekrar tekrar gonderilir: bir kez uygula
+    sonSira = v.sira; T.elle(v.target, v.power, ms, epoch());
+    Serial.printf("Vericiden: hedef=%.1f guc=%d\n", v.target, v.power);
+  }
+  vericiyeYaz();
 }
 
-void sendReply() {
-  if (!peerAdded) return;
-  RxPacket r = {target, (uint8_t)power, (uint8_t)heating, calibTenth};
-  esp_now_send(txMac, (uint8_t *)&r, sizeof(r));
+// ================= Komut ve durum (JSON) =================
+void ayarUygula(JsonObject a) {
+  Ayarlar y;
+  if (!a.isNull()) {
+    strlcpy(y.prog, a["prog"] | "tasarruf", sizeof(y.prog));
+    y.temps[0] = a["temps"]["ev"] | 22.0f; y.temps[1] = a["temps"]["uyku"] | 20.0f; y.temps[2] = a["temps"]["disari"] | 18.0f;
+    y.cwdN = dilimOku(a["cwd"] | "", y.cwd); y.cweN = dilimOku(a["cwe"] | "", y.cwe);
+    y.awayEnabled = a["awayEnabled"] | false; y.awayMinutes = constrain((int)(a["awayMinutes"] | 180), 10, 1440); y.awayTemp = a["awayTemp"] | 17.0f;
+    y.windowDetect = a["windowDetect"] | false; y.calib = a["calib"] | 0.0f;
+    y.boostUntil = a["boostUntil"] | 0UL; y.boostTemp = a["boostTemp"] | 24.0f;
+    y.holFrom = a["holFrom"] | 0UL; y.holTo = a["holTo"] | 0UL; y.holTemp = a["holTemp"] | 15.0f;
+  }
+  T.ayarla(y);
+  int8_t k = (int8_t)constrain((int)lroundf(y.calib * 10.0f), -50, 50);
+  if (k != kalib) { kalib = k; vericiyeYaz(); Serial.printf("Kalibrasyon ofseti: %.1f C\n", k / 10.0f); }
 }
 
-// Tek ortak TLS baglantisi: her istekte yeniden el sikismak 1-3 sn suruyordu
-WiFiClientSecure fbc; bool fbcInit = false;
-void fbBegin(HTTPClient &h, const String &url) {
-  if (!fbcInit) { fbc.setInsecure(); fbcInit = true; }
-  h.setReuse(true); h.setConnectTimeout(3000); h.setTimeout(4000);
-  h.begin(fbc, url);
-}
-void fbEnd(HTTPClient &h, int code) { h.end(); if (code < 0) fbc.stop(); }
-
-String dbUrl() { return String(DB_URL) + "/thermostat.json?auth=" + DB_SECRET; }
-
-// Firebase hatasini seri monitore yaz (en fazla 10 sn'de bir). 401/403 = secret/kurallar, negatif = baglanti/SSL
-void logFbErr(const char *what, int code) {
-  static unsigned long last = 0;
-  if (code == 200 || millis() - last < 10000) return;
-  last = millis();
-  Serial.printf("Firebase %s HATA: %d (%s)\n", what, code, code < 0 ? HTTPClient::errorToString(code).c_str() : code == 401 || code == 403 ? "secret yanlis/iptal veya kurallar" : code == 404 ? "DB_URL yanlis" : "?");
-}
-
-bool pushState() {
-  HTTPClient h; fbBegin(h, dbUrl());
-  h.addHeader("Content-Type", "application/json");
+void komutUygula(const String &j) {
   JsonDocument d;
-  d["targetTemp"] = target;
-  d["power"] = power;
-  d["heating"] = heating;
-  if (!isnan(temp)) { d["currentTemp"] = temp; d["humidity"] = hum; }
-  d["lastSeen"] = (uint32_t)time(nullptr);
-  d["away"] = away;
-  d["savedTarget"] = savedTarget;
-  d["lastMotion"] = lastMotionEpoch;
-  d["frost"] = frost;
-  d["windowOpen"] = windowOpen;
-  d["progAt"] = progAt;
-  d["rssi"] = WiFi.RSSI();
-  d["uptime"] = (uint32_t)(millis() / 1000);
-  d["fw"] = FW_VERSION;
-  JsonObject hl = d["health"].to<JsonObject>();
-  hl["noRise"] = noRise;
-  hl["runMin"] = (heatSecToday + (heating ? (millis() - heatStartMs) / 1000 : 0)) / 60;
-  hl["cycles"] = cyclesToday;
-  hl["rate"] = heatRate;
-  d["preheat"] = preheat;
-  d["boostOn"] = boostActive;
-  d["holOn"] = holActive;
-  String body; serializeJson(d, body);
-  int code = h.PATCH(body);
-  fbEnd(h, code);
-  lastPush = millis();
-  logFbErr("yazma", code);
-  return code == 200;
+  if (deserializeJson(d, j)) return;
+  String a; if (!d["ayar"].isNull()) serializeJson(d["ayar"], a);
+  if (a != ayarMetin) { ayarMetin = a; durumKasa.putString("ayar", a); ayarUygula(d["ayar"].as<JsonObject>()); Serial.println("Ayarlar guncellendi"); }
+  JsonObject h = d["hedef"]; uint32_t n = h["n"] | 0UL;
+  if (h.isNull() || n == 0 || n == sonN) return;
+  sonN = n; T.kaydet = true; T.degisti = true;
+  float t = h["t"] | 21.0f; uint8_t m = modNo(h["m"] | "manual"); uint32_t z = (uint32_t)((h["z"] | 0.0) / 1000.0);
+  bool ok = T.komut(t, m, z, millis(), epoch());
+  Serial.printf("Uygulamadan: hedef=%.1f mod=%s%s\n", t, modAdi(m), ok ? "" : " (eski komut, atlandi)");
+  vericiyeYaz();
 }
 
-void pollState() {
-  HTTPClient h; fbBegin(h, dbUrl());
-  int getCode = h.GET();
-  logFbErr("okuma", getCode);
-  if (getCode == 200) {
-    JsonDocument d;
-    if (!deserializeJson(d, h.getString()) && d["targetTemp"].is<float>() && d["power"].is<bool>()) {
-      awayEnabled = d["awayEnabled"] | false;
-      awayMinutes = d["awayMinutes"] | 180;
-      awayTemp = d["awayTemp"] | 17.0f;
-      windowDetect = d["windowDetect"] | false;
-      { float cal = d["calib"] | 0.0f; int8_t ct = (int8_t)constrain((int)lroundf(cal * 10.0f), -50, 50);
-        if (ct != calibTenth) { calibTenth = ct; sendReply(); Serial.printf("Kalibrasyon ofseti: %.1f C\n", ct / 10.0f); } }
-      boostUntil = (uint32_t)(d["boostUntil"] | 0UL); boostTemp = d["boostTemp"] | 24.0f;
-      holFrom = (uint32_t)(d["holFrom"] | 0UL); holTo = (uint32_t)(d["holTo"] | 0UL); holTemp = d["holTemp"] | 15.0f;
-      JsonObject sc = d["sched"];
-      if (!sc.isNull()) {
-        const char *m = sc["mode"] | "manual"; schedMode = m;
-        const char *pr = sc["prog"] | "tasarruf"; schedProg = pr;
-        schedTemps[0] = sc["temps"]["ev"] | 22.0f;
-        schedTemps[1] = sc["temps"]["uyku"] | 20.0f;
-        schedTemps[2] = sc["temps"]["disari"] | 18.0f;
-        cWdN = parseSegs(sc["cwd"] | "", cWd);
-        cWeN = parseSegs(sc["cwe"] | "", cWe);
-        schedValid = true;
-      }
-      float t = d["targetTemp"]; bool p = d["power"];
-      t = constrain(t, 10.0f, 30.0f);
-      if (firstPoll) {                       // acilis: Firebase'deki durumu aynen devral
-        target = t; power = p;
-        away = d["away"] | false;
-        savedTarget = d["savedTarget"] | t;
-        firstPoll = false;
-      } else if (fabs(t - target) > 0.01 || p != power) {   // uygulamadan degisiklik geldi
-        target = t; power = p;
-        boostActive = false;                 // elle degisti: gecici artirma biter
-        if (away) away = false;              // kullanici elle degistirdi: bos ev modundan cik
-        sendReply();                         // vericiye ilet
-        Serial.printf("Uygulamadan: hedef=%.1f power=%d\n", target, power);
-      }
-    }
-  }
-  fbEnd(h, getCode);
+void durumHazirla() {
+  JsonDocument d; uint32_t ms = millis();
+  if (T.taze(ms)) { d["currentTemp"] = roundf(T.temp * 10) / 10; if (!isnan(T.hum)) d["humidity"] = roundf(T.hum * 10) / 10; }
+  d["targetTemp"] = T.etkinHedef(); d["base"] = T.hedef; d["power"] = T.acik(); d["mode"] = modAdi(T.mod); d["heating"] = T.heating;
+  d["lastSeen"][".sv"] = "timestamp"; d["n"] = sonN; d["sensor"] = T.taze(ms);
+  d["away"] = T.away; d["lastMotion"] = sonHareketEp; d["frost"] = T.frost; d["windowOpen"] = T.windowOpen; d["preheat"] = T.preheat;
+  d["boostOn"] = T.boostOn; d["holOn"] = T.holOn; d["rssi"] = WiFi.RSSI(); d["uptime"] = ms / 1000; d["fw"] = FW_VERSION;
+  JsonObject h = d["health"].to<JsonObject>();
+  h["noRise"] = T.noRise; h["runMin"] = T.bugunDakika(ms); h["cycles"] = T.cyclesToday; h["rate"] = roundf(T.heatRate * 100) / 100;
+  String s; serializeJson(d, s);
+  bulut::Kilit _; bulut::gidenDurum = s; bulut::durumVar = true;
 }
 
-void enterAway() {
-  savedTarget = target;
-  if (awayTemp < target) target = awayTemp;
-  away = true; dirty = true; sendReply();
-  Serial.println("Ev bos modu: ACIK");
-}
-void exitAway() {
-  target = savedTarget;
-  away = false; dirty = true; sendReply();
-  Serial.println("Ev bos modu: KAPALI");
-}
-void checkAway() {
-  if (!away && awayEnabled && millis() - lastMotionMs > (unsigned long)awayMinutes * 60000UL) enterAway();
-  else if (away && !awayEnabled) exitAway();
+// Gecmis kaydi: 10 dk'da bir; 90 gunden eskisi ayni anda silinir
+void gecmisHazirla() {
+  static uint32_t sonKova = 0; uint32_t ep = epoch(), b = ep / 600;
+  if (!ep || b == sonKova || !T.taze(millis())) return;
+  sonKova = b;
+  char y[12], e[12]; snprintf(y, sizeof(y), "%08u", (unsigned)b); snprintf(e, sizeof(e), "%08u", (unsigned)(b - 90 * 144));
+  JsonDocument d; JsonObject k = d[y].to<JsonObject>();
+  k["t"] = roundf(T.temp * 10) / 10; if (!isnan(T.hum)) k["h"] = roundf(T.hum * 10) / 10; k["g"] = T.etkinHedef(); k["o"] = T.heating ? 1 : 0;
+  d[e] = nullptr;
+  String s; serializeJson(d, s);
+  bulut::Kilit _; bulut::gidenGecmis = s; bulut::gecmisVar = true;
 }
 
-void updateRelay() {
-  bool fresh = !isnan(temp) && (millis() - lastData < DATA_TIMEOUT_MS);
-  bool prev = heating, prevFrost = frost;
-  if (fresh && temp < FROST_TEMP) frost = true;
-  else if (!fresh || temp >= FROST_TEMP + FROST_HYST) frost = false;
-  if (frost) heating = true;                                  // don korumasi her seyden once gelir
-  else if (!power || !fresh || windowOpen) heating = false;
-  else if (temp < target - HYST) heating = true;
-  else if (temp >= target + HYST) heating = false;
-  bool level = RELAY_ACTIVE_LOW ? !heating : heating;
-  digitalWrite(RELAY_PIN, level ? HIGH : LOW);
-  if (prevFrost != frost) dirty = true;
-  if (prev != heating) {
-    if (heating) { heatStartMs = millis(); heatStartTemp = temp; cyclesToday++; }
-    else {
-      unsigned long dur = millis() - heatStartMs;
-      heatSecToday += dur / 1000;
-      if (dur >= 900000UL && !windowOpen && !frost && !isnan(temp) && !isnan(heatStartTemp)) {   // >=15 dk surmus isitma: isinma hizini ogren
-        float r = (temp - heatStartTemp) / (dur / 3600000.0f);
-        if (r >= 0.2f && r <= 8.0f) { heatRate = constrain(heatRate * 0.7f + r * 0.3f, 0.3f, 6.0f); Serial.printf("Isinma hizi ogrenildi: %.2f C/saat\n", heatRate); }
-      }
-      noRise = false;
-    }
-    dirty = true; sendReply();
-  }
-  // Kombi sagligi: 40 dk surekli isitiyor ama sicaklik 0.3 C bile artmadiysa ariza/gaz yok uyarisi
-  if (heating && !frost && !isnan(temp) && !isnan(heatStartTemp) && millis() - heatStartMs > 2400000UL && temp - heatStartTemp < 0.3f) {
-    if (!noRise) { noRise = true; dirty = true; Serial.println("UYARI: isitiyor ama sicaklik artmiyor (kombi/gaz?)"); }
-  }
+void hafizaOku() {
+  T.hedef = hedefSinirla(durumKasa.getFloat("hedef", 21.0f)); T.mod = durumKasa.getUChar("mod", MOD_MANUEL);
+  T.boostSeen = durumKasa.getUInt("artirma", 0); T.yerelDegisim = durumKasa.getUInt("yerel", 0); T.heatRate = sinirla(durumKasa.getFloat("hiz", 1.5f), 0.3f, 6.0f);
+  sonN = durumKasa.getUInt("n", 0);
+  ayarMetin = durumKasa.getString("ayar", "");
+  JsonDocument d; if (ayarMetin.length() && !deserializeJson(d, ayarMetin)) ayarUygula(d.as<JsonObject>());   // internet olmadan da program calissin
+  if (durumKasa.getBytesLength("verici") == 6) { durumKasa.getBytes("verici", vericiMac, 6); vericiVar = true; }
+  T.kaydet = false;
 }
-
-// Pencere acik algilama: dakikada bir ornek, 5 dk'da WINDOW_DROP kadar dusus -> isitma 20 dk durur
-void checkWindow() {
-  if (!windowDetect) { if (windowOpen) { windowOpen = false; dirty = true; } return; }
-  if (windowOpen && millis() - windowSince > WINDOW_PAUSE_MS) { windowOpen = false; tHistN = 0; dirty = true; return; }
-  if (millis() - lastSample < 60000 || isnan(temp)) return;
-  lastSample = millis();
-  for (int i = 5; i > 0; i--) tHist[i] = tHist[i - 1];
-  tHist[0] = temp; if (tHistN < 6) tHistN++;
-  if (!windowOpen && !frost && tHistN >= 6 && tHist[5] - tHist[0] >= WINDOW_DROP) {
-    windowOpen = true; windowSince = millis(); dirty = true;
-    Serial.println("Pencere acik algilandi: isitma 20 dk duruyor");
-  }
-}
-
-// ---- Haftalik program (uygulamadaki PROGS ile ayni) ----  m: 0=ev 1=uyku 2=disari
-struct Seg { uint8_t h; uint8_t m; };
-const Seg TAS_WD[] = {{0,1},{7,2},{18,0}}, TAS_WE[] = {{0,1},{9,0}};
-const Seg IS_WD[]  = {{0,1},{7,0},{9,2},{18,0}}, IS_WE[] = {{0,1},{9,0}};
-const Seg KON[]    = {{0,1},{7,0}};
-int progModeIdx(const String &p, bool we, float h) {
-  if (p == "ozel") {
-    const CSeg *c = we ? cWe : cWd; int cn = we ? cWeN : cWdN;
-    if (cn == 0) return 0;
-    int m = c[0].m;
-    for (int i = 0; i < cn; i++) if (c[i].h <= h) m = c[i].m;
-    return m;
-  }
-  const Seg *s; int n;
-  if (p == "is") { if (we) { s = IS_WE; n = 2; } else { s = IS_WD; n = 4; } }
-  else if (p == "konfor") { s = KON; n = 2; }
-  else { if (we) { s = TAS_WE; n = 2; } else { s = TAS_WD; n = 3; } }
-  int m = s[0].m;
-  for (int i = 0; i < n; i++) if (s[i].h <= h) m = s[i].m;
-  return m;
-}
-// Gun doner (saglik sayaclari), gecici artirma (boost) ve tatil modu
-void applyOverrides() {
-  time_t nowT = time(nullptr);
-  if (nowT < 1700000000) return;
-  uint32_t now = (uint32_t)nowT;
-  int day = (int)((now + TZ_OFFSET_S) / 86400);
-  if (day != healthDay) { healthDay = day; heatSecToday = 0; cyclesToday = 0; }
-  if (boostActive && (boostUntil == 0 || now >= boostUntil)) {            // sure doldu ya da uygulamadan iptal
-    boostActive = false; target = boostPrev; dirty = true; sendReply(); Serial.println("Artirma bitti");
-  } else if (!boostActive && boostUntil > now && boostUntil != boostSeen) {
-    boostSeen = boostUntil; boostPrev = target; target = constrain(boostTemp, 10.0f, 30.0f);
-    power = true; away = false; boostActive = true; dirty = true; sendReply(); Serial.println("Artirma basladi");
-  }
-  bool inHol = holFrom && holTo && now >= holFrom && now < holTo;
-  if (inHol && !holActive) {
-    holActive = true; holPrev = target; boostActive = false;
-    target = constrain(holTemp, 10.0f, 30.0f); dirty = true; sendReply(); Serial.println("Tatil modu basladi");
-  } else if (!inHol && holActive) {
-    holActive = false; target = holPrev; dirty = true; sendReply(); Serial.println("Tatil modu bitti");
-  }
-}
-
-void applyProgram() {
-  if (boostActive || holActive) { preheat = false; return; }
-  if (!schedValid || schedMode != "program" || !power || away) { preheat = false; return; }
-  if (millis() - lastProg < 30000) return;
-  lastProg = millis();
-  time_t now = time(nullptr);
-  if (now < 1700000000) return;                 // saat henuz NTP'den alinmadi
-  struct tm t; localtime_r(&now, &t);
-  int mi = progModeIdx(schedProg, t.tm_wday == 0 || t.tm_wday == 6, t.tm_hour + t.tm_min / 60.0f);
-  float want = constrain(schedTemps[mi], 10.0f, 30.0f);
-  preheat = false;
-  if (!isnan(temp)) {   // ON ISITMA: yaklasan daha sicak dilimi hedefe tam zamaninda ulasmak icin erken baslat
-    for (int k = 10; k <= 180; k += 10) {
-      time_t fut = now + k * 60; struct tm ft; localtime_r(&fut, &ft);
-      int fi = progModeIdx(schedProg, ft.tm_wday == 0 || ft.tm_wday == 6, ft.tm_hour + ft.tm_min / 60.0f);
-      float fw = constrain(schedTemps[fi], 10.0f, 30.0f);
-      if (fw > want) {
-        if (fw > temp && (fw - temp) / heatRate * 60.0f >= k - 10) { want = fw; preheat = true; }
-        break;
-      }
-    }
-  }
-  if (fabs(want - target) > 0.01) {
-    target = want; progAt = (uint32_t)now; dirty = true; sendReply();
-    Serial.printf("Program: hedef=%.1f\n", target);
-  }
-}
-
-// Gecmis kaydi (uygulama kapaliyken de): 10 dk'da bir termofer/history/<kova>
-void logHistory() {
-  time_t now = time(nullptr);
-  if (now < 1700000000 || isnan(temp)) return;
-  uint32_t b = (uint32_t)now / 600;
-  if (b == lastBucket) return;
-  char kova[12]; snprintf(kova, sizeof(kova), "%08u", (unsigned)b);
-  HTTPClient h; fbBegin(h, String(DB_URL) + "/termofer/history/" + kova + ".json?auth=" + DB_SECRET);
-  h.addHeader("Content-Type", "application/json");
-  JsonDocument d;
-  d["t"] = temp; if (!isnan(hum)) d["h"] = hum;
-  d["g"] = target; d["o"] = heating ? 1 : 0;
-  String body; serializeJson(d, body);
-  int code = h.PUT(body);
-  fbEnd(h, code);
-  logFbErr("gecmis", code);
-  if (code == 200) lastBucket = b;
-}
-
-// Verici tusuyla programdan cikildi: uygulama kapali olsa bile modu "manual" yap
-void pushModeManual() {
-  HTTPClient h; fbBegin(h, String(DB_URL) + "/termofer.json?auth=" + DB_SECRET);
-  h.addHeader("Content-Type", "application/json");
-  int code = h.PATCH("{\"mode\":\"manual\"}");
-  fbEnd(h, code);
-  if (code != 200) return;
-  HTTPClient h2; fbBegin(h2, String(DB_URL) + "/thermostat/sched.json?auth=" + DB_SECRET);
-  h2.addHeader("Content-Type", "application/json");
-  code = h2.PATCH("{\"mode\":\"manual\"}");
-  fbEnd(h2, code);
-  if (code == 200) needModePush = false;
+void hafizaYaz() {                         // art arda basislarda hafizayi yipratmamak icin 3 sn'de bir
+  static uint32_t son = 0;
+  if (!T.kaydet || millis() - son < 3000) return;
+  son = millis(); T.kaydet = false;
+  durumKasa.putFloat("hedef", T.hedef); durumKasa.putUChar("mod", T.mod); durumKasa.putUInt("artirma", T.boostSeen);
+  durumKasa.putUInt("yerel", T.yerelDegisim); durumKasa.putFloat("hiz", T.heatRate); durumKasa.putUInt("n", sonN);
 }
 
 // ================= WiFi KURULUM (telefonla ag secme) =================
-// Kayitli ag yoksa / bulunamazsa "Termostat-Kurulum" agi acilir. Telefonla baglan, acilan sayfadan agi sec.
-// ESP32 uzerindeki BOOT tusu (GPIO0) 5 sn basili tutulursa kayitli WiFi silinir.
-#define RESET_PIN 0
-#define LED_PIN   2
-#define AP_NAME   "Termostat-Kurulum"
-
-enum WifiState { WST_CONNECTING, WST_CONNECTED, WST_PORTAL };
-WifiState wifiState = WST_CONNECTING;
-Preferences prefs;
+// Kayitli ag yoksa / bulunamazsa "Termofer-Kurulum-XXXX" agi acilir. Telefonla baglan, acilan sayfadan agi sec.
 WebServer server(80);
 DNSServer dns;
-String savedSsid, savedPass;
-unsigned long stateSince = 0, lostSince = 0, lastHttp = 0, retryAt = 0, retryStart = 0, resetHeldSince = 0;
+String savedSsid, savedPass, apAdi;
+unsigned long stateSince = 0, lostSince = 0, lastHttp = 0, retryAt = 0, retryStart = 0;
 bool retrying = false, ntpStarted = false;
 
 String esc(String s) {
@@ -397,12 +173,12 @@ String esc(String s) {
 
 void handleRoot() {
   lastHttp = millis();
-  String h = "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Termostat WiFi</title>"
+  String h = "<!doctype html><html lang=tr><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Termofer Wi-Fi</title>"
              "<style>body{font-family:system-ui,sans-serif;max-width:420px;margin:auto;padding:16px;background:#121212;color:#eee}"
              "h2{margin-top:0}.n{padding:12px;margin:6px 0;background:#222;border-radius:8px}"
              "input,button{width:100%;box-sizing:border-box;padding:12px;margin:6px 0;border-radius:8px;border:0;font-size:16px}"
-             "button{background:#ff6d00;color:#fff;font-weight:bold}a{color:#ffab40}small{color:#999}</style></head><body>"
-             "<h2>Termostat WiFi Kurulumu</h2><p>Bağlanmak istediğin ağa dokun, şifreyi yaz ve kaydet.</p>";
+             "button{background:#ff5733;color:#fff;font-weight:bold}a{color:#ffab40}small{color:#999}</style></head><body>"
+             "<h2>Termofer Wi-Fi Kurulumu</h2><p>Bağlanmak istediğin ağa dokun, şifreyi yaz ve kaydet.</p>";
   int n = WiFi.scanComplete();
   if (n > 0) {
     String seen;
@@ -418,13 +194,11 @@ void handleRoot() {
   }
   h += "<form method=POST action=/save><input id=ssid name=ssid placeholder=\"Ağ adı\" required>"
        "<input id=pass name=pass type=password placeholder=\"Şifre\"><button>Kaydet ve bağlan</button></form>"
-       "<a href=/scan>Ağları yeniden tara</a>"
-       "<p><small>Alıcı MAC (vericiye yazılacak): " + WiFi.macAddress() + "</small></p>"
+       "<a href=/scan>Ağları yeniden tara</a><p><small>Sadece 2.4 GHz ağlar görünür.</small></p>"
        "<script>document.querySelectorAll('.n').forEach(function(e){e.onclick=function(){"
        "document.getElementById('ssid').value=e.dataset.s;document.getElementById('pass').focus()}})</script></body></html>";
   server.send(200, "text/html; charset=utf-8", h);
 }
-
 void handleScan() {
   lastHttp = millis();
   WiFi.scanDelete();
@@ -432,7 +206,6 @@ void handleScan() {
   server.sendHeader("Location", "/");
   server.send(302, "text/plain", "");
 }
-
 void handleSave() {
   lastHttp = millis();
   String ssid = server.arg("ssid"), pass = server.arg("pass");
@@ -442,17 +215,18 @@ void handleSave() {
   server.send(200, "text/html; charset=utf-8",
               "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">"
               "<body style=\"font-family:sans-serif;padding:24px;background:#121212;color:#eee\"><h2>Kaydedildi ✓</h2>"
-              "<p>Cihaz yeniden başlıyor ve ağa bağlanıyor. Bağlanamazsa <b>Termostat-Kurulum</b> ağı yeniden açılır.</p></body>");
+              "<p>Cihaz yeniden başlıyor ve ağa bağlanıyor. Oda ünitesinin ekranında eşleştirme kodu çıkınca uygulamada <b>Cihaz Ekle</b> sayfasına yaz. "
+              "Bağlanamazsa <b>" + apAdi + "</b> ağı yeniden açılır.</p></body>");
   delay(1500);
   ESP.restart();
 }
 
 void startPortal() {
-  wifiState = WST_PORTAL;
+  wifiState = WST_PORTAL; bulut::agHazir = false;
   lastHttp = millis(); retrying = false; retryAt = millis() + 60000;
   WiFi.disconnect();
-  WiFi.mode(WIFI_AP_STA);
-  WiFi.softAP(AP_NAME);
+  WiFi.mode(WIFI_AP_STA); WiFi.setSleep(false);
+  WiFi.softAP(apAdi.c_str());
   delay(200);
   dns.start(53, "*", WiFi.softAPIP());
   server.on("/", handleRoot);
@@ -461,34 +235,38 @@ void startPortal() {
   server.onNotFound(handleRoot);           // telefonun "oturum ac" penceresini tetikler
   server.begin();
   WiFi.scanNetworks();
-  Serial.printf("WiFi kurulum portali ACIK: telefonda '%s' agina baglan (192.168.4.1)\n", AP_NAME);
+  Serial.printf("WiFi kurulum portali ACIK: telefonda '%s' agina baglan (192.168.4.1)\n", apAdi.c_str());
 }
 
 void onConnected() {
   wifiState = WST_CONNECTED; lostSince = 0;
-  Serial.printf("WiFi baglandi: %s  IP: %s  kanal: %d\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), WiFi.channel());
-  if (!ntpStarted) { configTime(TZ_OFFSET_S, 0, "pool.ntp.org"); ntpStarted = true; }
-  pollState();                              // ilk baglantida son hedefi Firebase'den al
+  Serial.printf("WiFi baglandi: %s  IP: %s  kanal: %d\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), (int)WiFi.channel());
+  if (!ntpStarted) { configTime(TZ_OFFSET_S, 0, "pool.ntp.org", "time.google.com"); ntpStarted = true; }
 }
 
-void checkResetButton() {
+void tusKontrol() {
+  static uint32_t bas = 0;
   if (digitalRead(RESET_PIN) == LOW) {
-    if (resetHeldSince == 0) resetHeldSince = millis();
-    if (millis() - resetHeldSince > 5000) {
-      Serial.println("WiFi ayarlari SIFIRLANDI. Tusu birak, cihaz yeniden basliyor...");
-      prefs.clear();
-      digitalWrite(LED_PIN, HIGH);          // LED sabit yanar = sifirlandi, tusu birak
-      while (digitalRead(RESET_PIN) == LOW) delay(10);   // tus basiliyken reset olursa ESP32 yukleme moduna girer
-      delay(300);
-      ESP.restart();
-    }
-  } else {
-    resetHeldSince = 0;
+    if (!bas) bas = millis() | 1;
+    uint32_t s = millis() - bas;           // 5 sn: LED sabit yanar, 15 sn: hizli yanip soner
+    if (s > 15000) digitalWrite(LED_PIN, (millis() / 60) % 2); else if (s > 5000) digitalWrite(LED_PIN, HIGH);
+    return;
+  }
+  if (!bas) return;
+  uint32_t s = millis() - bas; bas = 0;    // islem tus BIRAKILINCA yapilir (basiliyken reset olursa ESP32 yukleme moduna girer)
+  if (s > 15000) {
+    Serial.println("FABRIKA AYARI: kullanicilar, ayarlar, verici ve Wi-Fi siliniyor");
+    prefs.clear(); durumKasa.clear();
+    Preferences k; k.begin("kimlik", false); k.putBool("fabrika", true); k.end();   // buluttaki veriyi baglaninca siler
+    delay(300); ESP.restart();
+  } else if (s > 5000) {
+    Serial.println("Wi-Fi ayarlari silindi"); prefs.clear(); delay(300); ESP.restart();
+  } else if (s > 50) {
+    eslesAcik = true; eslesBas = millis(); Serial.println("Yeni verici 2 dakika boyunca tanitilabilir");
   }
 }
 
 void wifiTask() {
-  checkResetButton();
   switch (wifiState) {
     case WST_CONNECTING:
       digitalWrite(LED_PIN, (millis() / 250) % 2);
@@ -507,7 +285,7 @@ void wifiTask() {
       digitalWrite(LED_PIN, (millis() / 100) % 2);
       dns.processNextRequest();
       server.handleClient();
-      if (WiFi.status() == WL_CONNECTED) ESP.restart();   // kayitli ag geri geldi (ornegin router gec acildi)
+      if (WiFi.status() == WL_CONNECTED) { hafizaYaz(); ESP.restart(); }   // kayitli ag geri geldi (ornegin modem gec acildi)
       // Kayitli ag varsa ve portalda kimse yoksa dakikada bir 15 sn tekrar dene
       if (savedSsid.length() && WiFi.softAPgetStationNum() == 0 && millis() - lastHttp > 60000) {
         if (!retrying && millis() > retryAt) { WiFi.begin(savedSsid.c_str(), savedPass.c_str()); retrying = true; retryStart = millis(); }
@@ -515,89 +293,73 @@ void wifiTask() {
       }
       break;
   }
+  bulut::agHazir = wifiState == WST_CONNECTED && WiFi.status() == WL_CONNECTED;
 }
 
 void setup() {
-  Serial.begin(115200);
+  digitalWrite(RELAY_PIN, RELAY_ACTIVE_LOW ? HIGH : LOW);
   pinMode(RELAY_PIN, OUTPUT);
   digitalWrite(RELAY_PIN, RELAY_ACTIVE_LOW ? HIGH : LOW);
+  Serial.begin(115200);
   pinMode(RESET_PIN, INPUT_PULLUP);
   pinMode(LED_PIN, OUTPUT);
+  Serial.printf("\nTERMOFER alici v%s\n", FW_VERSION);
 
-  prefs.begin("wifi", false);
-  savedSsid = prefs.getString("ssid", "");
-  savedPass = prefs.getString("pass", "");
+  prefs.begin("wifi", false); durumKasa.begin("durum", false);
+  savedSsid = prefs.getString("ssid", ""); savedPass = prefs.getString("pass", "");
+  kuyruk = xQueueCreate(8, sizeof(Gelen));
+  bulut::basla();
+  hafizaOku();
 
   WiFi.mode(WIFI_STA);
-  Serial.print("ALICI MAC (vericiye yaz): "); Serial.println(WiFi.macAddress());
+  WiFi.setSleep(false);      // ONEMLI: guc tasarrufu acikken radyo ara ara uyur ve vericinin paketleri kaybolur ("BAGLANTI YOK")
+  String mac = WiFi.macAddress(); mac.replace(":", ""); apAdi = "Termofer-Kurulum-" + mac.substring(8);
 
-  // ESP-NOW internet beklemeden hemen baslar: WiFi olmasa da verici-role haberlesmesi (kombi) calisir
+  // ESP-NOW internet beklemeden hemen baslar: Wi-Fi olmasa da verici-role haberlesmesi (kombi) calisir
   if (esp_now_init() != ESP_OK) { Serial.println("ESP-NOW hata"); ESP.restart(); }
   esp_now_register_recv_cb(onRecv);
+  if (vericiVar) esEkle(vericiMac); else Serial.println("Henuz verici tanimli degil: ilk acilan verici otomatik eslesir");
 
   if (savedSsid.length()) {
     Serial.printf("Kayitli aga baglaniliyor: %s\n", savedSsid.c_str());
     WiFi.begin(savedSsid.c_str(), savedPass.c_str());
-    wifiState = WST_CONNECTING;
-    stateSince = millis();
+    wifiState = WST_CONNECTING; stateSince = millis();
   } else {
     Serial.println("Kayitli WiFi yok.");
     startPortal();
   }
-  lastMotionMs = millis();   // acilista evde biri var say
+  T.hareket(millis());       // acilista evde biri var say
 }
 
 void loop() {
-  wifiTask();
-  { static unsigned long lastDiag = 0;   // Teshis: 5 sn'de bir
-    if (millis() - lastDiag > 5000) { lastDiag = millis();
-      Serial.printf("[durum] wifi=%s kanal=%d rssi=%d sonVericiPaketi=%s%lu ms once\n", WiFi.status() == WL_CONNECTED ? "BAGLI" : "YOK",
-                    WiFi.channel(), WiFi.RSSI(), lastRxMs ? "" : "HIC-GELMEDI ", lastRxMs ? millis() - lastRxMs : 0UL); } }
+  tusKontrol(); wifiTask();
+  if (eslesAcik && millis() - eslesBas > ESLES_SURE_MS) eslesAcik = false;
 
-  // Vericiden paket geldi
-  if (rxFlag) {
-    TxPacket in;
-    portENTER_CRITICAL(&mux);
-    in = inBuf;
-    rxFlag = false;
-    portEXIT_CRITICAL(&mux);
-    lastRxMs = millis();
-    if (!peerAdded) {
-      esp_now_peer_info_t p = {};
-      memcpy(p.peer_addr, txMac, 6);
-      p.channel = 0; p.encrypt = false;
-      peerAdded = esp_now_add_peer(&p) == ESP_OK;
-    }
-    if (!isnan(in.temp)) { temp = in.temp; hum = in.hum; lastData = millis(); }
-    if (in.motion) {                                                  // PIR hareket gordu
-      lastMotionMs = millis();
-      lastMotionEpoch = (uint32_t)time(nullptr);
-      if (away) exitAway();
-    }
-    if (in.changed && (in.target != target || in.power != power)) {   // tusla degisti
-      target = constrain(in.target, 10.0f, 30.0f);
-      power = in.power;
-      boostActive = false;
-      if (away) away = false;   // elle degisti: bos ev modundan cik
-      if (schedMode == "program") { schedMode = "manual"; needModePush = true; }   // tusla elle degisti: programdan cik
-      dirty = true;
-      Serial.printf("Vericiden: hedef=%.1f power=%d\n", target, power);
-    }
-    sendReply();
+  Gelen g; while (xQueueReceive(kuyruk, &g, 0) == pdTRUE) vericiPaketi(g);
+
+  String k; bool var;
+  { bulut::Kilit _; var = bulut::gelenVar; if (var) { k = bulut::gelenKomut; bulut::gelenVar = false; } }
+  if (var) komutUygula(k);
+  if (bulut::ayarSil) {      // son kullanici ayrildi: eski evin ayarlari kalmasin (verici eslesmesi ve Wi-Fi kalir)
+    bulut::ayarSil = false; ayarMetin = ""; durumKasa.remove("ayar"); ayarUygula(JsonObject()); sonN = 0; T.elle(21.0f, true, millis(), epoch());
   }
 
-  checkWindow();
-  applyOverrides();
-  applyProgram();
-  updateRelay();
-  checkAway();
+  static bool oncekiIsi = false; static uint32_t sonDurum = 0, sonTeshis = 0;
+  T.calis(millis(), epoch());
+  bool seviye = RELAY_ACTIVE_LOW ? !T.heating : T.heating;
+  digitalWrite(RELAY_PIN, seviye ? HIGH : LOW);
+  if (T.heating != oncekiIsi) { oncekiIsi = T.heating; vericiyeYaz(); }
 
-  // 2 sn'de bir Firebase: once bekleyen degisikligi yaz, yoksa uygulamadan oku
-  if (millis() - lastCycle > 2000 && wifiState == WST_CONNECTED && WiFi.status() == WL_CONNECTED) {
-    lastCycle = millis();
-    if (millis() - lastPush > 20000) dirty = true;   // periyodik canlilik/sicaklik guncellemesi
-    if (needModePush) pushModeManual();
-    else if (dirty) { if (pushState()) dirty = false; }
-    else { pollState(); logHistory(); }
+  static float sonT = NAN;   // durum: bir sey degisince hemen, oda sicakligi 0.1 C oynayinca en cok 5 sn'de bir, hicbir sey olmasa 30 sn'de bir
+  bool tDegisti = !isnan(T.temp) && !(fabsf(T.temp - sonT) < 0.05f) && millis() - sonDurum > 5000;
+  if (T.degisti || tDegisti || millis() - sonDurum > 30000) { T.degisti = false; sonDurum = millis(); sonT = T.temp; durumHazirla(); }
+  gecmisHazirla(); hafizaYaz();
+
+  if (millis() - sonTeshis > 5000) {
+    sonTeshis = millis();
+    Serial.printf("[durum] wifi=%s kanal=%d rssi=%d bulut=%s uye=%s verici=%s sonPaket=%lu ms once | oda=%.1f hedef=%.1f %s | bos bellek=%u\n",
+                  WiFi.status() == WL_CONNECTED ? "BAGLI" : "YOK", (int)WiFi.channel(), (int)WiFi.RSSI(), bulut::bagli ? "BAGLI" : "YOK", bulut::uyeVar ? "VAR" : "YOK",
+                  vericiVar ? "VAR" : "YOK", sonPaket ? (unsigned long)(millis() - sonPaket) : 0UL, T.temp, T.etkinHedef(), T.heating ? "ISITIYOR" : "bekliyor", (unsigned)ESP.getFreeHeap());
   }
+  delay(2);
 }
